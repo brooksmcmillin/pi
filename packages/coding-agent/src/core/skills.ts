@@ -202,6 +202,8 @@ function loadSkillsFromDirInternal(
 				continue;
 			}
 
+			const relPath = toPosixPath(relative(root, join(logicalDir, entry.name)));
+			if (ig.ignores(relPath)) continue;
 			const fullPath = selectPath(join(dir, entry.name));
 
 			let isFile = entry.isFile();
@@ -213,8 +215,7 @@ function loadSkillsFromDirInternal(
 				}
 			}
 
-			const relPath = toPosixPath(relative(root, join(logicalDir, entry.name)));
-			if (!isFile || ig.ignores(relPath)) {
+			if (!isFile) {
 				continue;
 			}
 
@@ -236,6 +237,15 @@ function loadSkillsFromDirInternal(
 				continue;
 			}
 
+			const relPath = toPosixPath(relative(root, join(logicalDir, entry.name)));
+			const includeFile = includeRootFiles && entry.name.endsWith(".md") && !ig.ignores(relPath);
+			const includeDirectory = !ig.ignores(`${relPath}/`);
+			if (
+				!(includeFile && (entry.isFile() || entry.isSymbolicLink())) &&
+				!(includeDirectory && (entry.isDirectory() || entry.isSymbolicLink()))
+			) {
+				continue;
+			}
 			const fullPath = selectPath(join(dir, entry.name));
 
 			// For symlinks, check if they point to a directory and follow them
@@ -252,13 +262,7 @@ function loadSkillsFromDirInternal(
 				}
 			}
 
-			const relPath = toPosixPath(relative(root, join(logicalDir, entry.name)));
-			const ignorePath = isDirectory ? `${relPath}/` : relPath;
-			if (ig.ignores(ignorePath)) {
-				continue;
-			}
-
-			if (isDirectory) {
+			if (isDirectory && includeDirectory) {
 				const subResult = loadSkillsFromDirInternal(
 					fullPath,
 					source,
@@ -274,7 +278,7 @@ function loadSkillsFromDirInternal(
 				continue;
 			}
 
-			if (!isFile || !includeRootFiles || !entry.name.endsWith(".md")) {
+			if (!isFile || !includeFile) {
 				continue;
 			}
 

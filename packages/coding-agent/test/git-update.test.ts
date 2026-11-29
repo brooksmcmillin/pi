@@ -1799,6 +1799,50 @@ describe("DefaultPackageManager git update", () => {
 		},
 	);
 
+	it.skipIf(process.platform === "win32")(
+		"does not warn about Git selection for an unrelated dangling cycle",
+		async () => {
+			setupRemoteAndInstall();
+			settingsManager.setPackages([{ source: gitSource, autoload: false }]);
+			createCommit(remoteDir, "note.md", "Selected prompt", "Add prompt");
+			await packageManager.update();
+			const alias = join(tempDir, "cycle.md");
+			symlinkSync("loop/../missing.md", alias);
+			symlinkSync("loop", join(tempDir, "loop"));
+			const loader = new DefaultResourceLoader({
+				cwd: tempDir,
+				agentDir,
+				settingsManager,
+				additionalPromptTemplatePaths: [alias],
+			});
+			await loader.reload();
+			expect(loader.getPrompts().prompts).toEqual([]);
+			expect(loader.getExtensions().warnings ?? []).toEqual([]);
+		},
+	);
+
+	it.skipIf(process.platform === "win32")("warns when a prompt alias leaves a retained checkout", async () => {
+		setupRemoteAndInstall();
+		createCommit(remoteDir, "note.md", "Selected prompt", "Add prompt");
+		settingsManager.setPackages([{ source: gitSource, autoload: false }]);
+		await packageManager.update();
+		const alias = join(tempDir, "missing-prompt-alias.md");
+		// No file exists at the destination: this checks the warning for a dangling alias.
+		symlinkSync(`${installedDir}/../missing-prompt.md`, alias);
+		const loader = new DefaultResourceLoader({
+			cwd: tempDir,
+			agentDir,
+			settingsManager,
+			additionalPromptTemplatePaths: [alias],
+		});
+		await loader.reload();
+		expect(loader.getPrompts().prompts).toEqual([]);
+		expect(loader.getExtensions().warnings).toContainEqual({
+			path: alias,
+			warning: expect.stringContaining("Cannot safely select a Git revision"),
+		});
+	});
+
 	it.skipIf(process.platform === "win32").each(["worker.ts", "index.ts"])(
 		"discovers a selected directory index through an old %s file symlink",
 		async (name) => {
@@ -2718,12 +2762,48 @@ describe("DefaultPackageManager git update", () => {
 			writeFileSync(theme, themeContent);
 			writeFileSync(healthyTheme, JSON.stringify({ ...JSON.parse(themeContent), name: "healthy" }));
 			symlinkSync(theme, join(themeDir, "ignored.txt"), "file");
+			const skillDir = join(tempDir, "explicit-skills");
+			mkdirSync(skillDir);
+			writeFileSync(join(skillDir, ".gitignore"), "ignored/\nSKILL.md\n");
+			symlinkSync(retained, join(skillDir, "SKILL.md"), "file");
+			if (ignored) {
+				const defaultSkills = join(agentDir, "skills");
+				mkdirSync(defaultSkills, { recursive: true });
+				writeFileSync(join(defaultSkills, ".gitignore"), "ignored/\nSKILL.md\n");
+				symlinkSync(installedDir, join(defaultSkills, "ignored"), "dir");
+				symlinkSync(retained, join(defaultSkills, "SKILL.md"), "file");
+				const defaultExtensions = join(agentDir, "extensions");
+				mkdirSync(defaultExtensions, { recursive: true });
+				writeFileSync(join(defaultExtensions, ".gitignore"), "ignored/\n");
+				symlinkSync(installedDir, join(defaultExtensions, "ignored"), "dir");
+				const configuredPrompts = join(tempDir, "configured-prompts");
+				mkdirSync(configuredPrompts);
+				writeFileSync(join(configuredPrompts, ".gitignore"), "ignored/\nignored.md\n");
+				symlinkSync(installedDir, join(configuredPrompts, "ignored"), "dir");
+				symlinkSync(retained, join(configuredPrompts, "ignored.md"), "file");
+				writeFileSync(join(configuredPrompts, "configured.md"), "Configured prompt");
+				settingsManager.setPromptTemplatePaths([configuredPrompts]);
+				for (const [kind, suffix, target, content] of [
+					["prompts", ".md", retained, "Default prompt"],
+					["themes", ".json", theme, JSON.stringify({ ...JSON.parse(themeContent), name: "default-test" })],
+				]) {
+					const root = join(agentDir, kind);
+					mkdirSync(root, { recursive: true });
+					writeFileSync(join(root, ".gitignore"), `ignored${suffix}\n`);
+					writeFileSync(join(root, `default-test${suffix}`), content);
+					symlinkSync(target, join(root, `ignored${suffix}`), "file");
+					symlinkSync(target, join(root, "unrelated.txt"), "file");
+				}
+			}
+			const healthySkill = join(skillDir, "healthy.md");
+			writeFileSync(healthySkill, "---\nname: healthy\ndescription: Test skill\n---\nHealthy skill");
+			symlinkSync(installedDir, join(skillDir, "ignored"), "dir");
 			const loader = new DefaultResourceLoader({
 				cwd: tempDir,
 				agentDir,
 				settingsManager,
 				additionalExtensionPaths: kind === "CLI extension" ? [join(installedDir, "extension.ts")] : [],
-				additionalSkillPaths: explicit ? [retained] : [],
+				additionalSkillPaths: explicit ? [retained] : ignored ? [skillDir] : [],
 				additionalPromptTemplatePaths: explicit || ignored ? [promptDir] : [],
 				additionalThemePaths: explicit ? [theme] : ignored ? [themeDir] : [],
 			});
@@ -2734,8 +2814,16 @@ describe("DefaultPackageManager git update", () => {
 				expect(loader.getThemes().themes.map(({ sourcePath }) => sourcePath)).not.toContain(theme);
 			}
 			if (ignored) {
-				expect(loader.getPrompts().prompts.map(({ name }) => name)).toEqual(["healthy"]);
-				expect(loader.getThemes().themes.map(({ sourcePath }) => sourcePath)).toContain(healthyTheme);
+				expect(loader.getSkills().skills.map(({ filePath }) => filePath)).toContain(healthySkill);
+				expect(
+					loader
+						.getPrompts()
+						.prompts.map(({ name }) => name)
+						.sort(),
+				).toEqual(["configured", "default-test", "healthy"]);
+				expect(loader.getThemes().themes.map(({ sourcePath }) => sourcePath)).toEqual(
+					expect.arrayContaining([healthyTheme, join(agentDir, "themes", "default-test.json")]),
+				);
 			}
 			const result = loader.getExtensions();
 			expect(result.extensions.map(({ path }) => path)).toEqual([join(projectCheckout, "extensions", "worker.ts")]);

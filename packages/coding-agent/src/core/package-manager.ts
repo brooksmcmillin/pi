@@ -13,6 +13,7 @@ import {
 	realpathSync,
 	renameSync,
 	rmSync,
+	type Stats,
 	statSync,
 	writeFileSync,
 } from "node:fs";
@@ -447,6 +448,11 @@ function collectFiles(
 			if (entry.name.startsWith(".")) continue;
 			if (skipNodeModules && entry.name === "node_modules") continue;
 
+			const logical = join(logicalDir, entry.name);
+			const relPath = toPosixPath(relative(root, logical));
+			const includeFile = filePattern.test(entry.name) && !ig.ignores(relPath);
+			const includeDirectory = !ig.ignores(`${relPath}/`);
+			if (entry.isSymbolicLink() && !includeFile && !includeDirectory) continue;
 			const fullPath = join(dir, entry.name);
 			let isDir = entry.isDirectory();
 			let isFile = entry.isFile();
@@ -461,15 +467,10 @@ function collectFiles(
 				}
 			}
 
-			const logical = join(logicalDir, entry.name);
-			const relPath = toPosixPath(relative(root, logical));
-			const ignorePath = isDir ? `${relPath}/` : relPath;
-			if (ig.ignores(ignorePath)) continue;
-
-			if (isDir) {
+			if (isDir && includeDirectory) {
 				const selected = selection?.selectPath(fullPath) ?? fullPath;
 				files.push(...collectFiles(selected, filePattern, skipNodeModules, ig, root, selection, logical, branch));
-			} else if (isFile && filePattern.test(entry.name)) {
+			} else if (isFile && includeFile) {
 				files.push(fullPath);
 				if (selection?.recordDirect || logical !== fullPath) selection?.rememberAlias(fullPath, logical);
 			}
@@ -514,6 +515,8 @@ function collectSkillEntries(
 				continue;
 			}
 
+			const logical = join(logicalDir, entry.name);
+			if (ig.ignores(toPosixPath(relative(root, logical)))) continue;
 			const fullPath = join(dir, entry.name);
 			let isFile = entry.isFile();
 			if (entry.isSymbolicLink()) {
@@ -524,9 +527,7 @@ function collectSkillEntries(
 				}
 			}
 
-			const logical = join(logicalDir, entry.name);
-			const relPath = toPosixPath(relative(root, logical));
-			if (isFile && !ig.ignores(relPath)) {
+			if (isFile) {
 				addEntry(fullPath, logical);
 				return entries;
 			}
@@ -536,6 +537,19 @@ function collectSkillEntries(
 			if (entry.name.startsWith(".")) continue;
 			if (entry.name === "node_modules") continue;
 
+			const logical = join(logicalDir, entry.name);
+			const relPath = toPosixPath(relative(root, logical));
+			const includeFile =
+				entry.name.endsWith(".md") &&
+				((mode === "pi" && logicalDir === root) || (mode === "agents" && logicalDir !== root)) &&
+				!ig.ignores(relPath);
+			const includeDirectory = !ig.ignores(`${relPath}/`);
+			if (
+				!(includeFile && (entry.isFile() || entry.isSymbolicLink())) &&
+				!(includeDirectory && (entry.isDirectory() || entry.isSymbolicLink()))
+			) {
+				continue;
+			}
 			const fullPath = join(dir, entry.name);
 			let isDir = entry.isDirectory();
 			let isFile = entry.isFile();
@@ -550,20 +564,12 @@ function collectSkillEntries(
 				}
 			}
 
-			const logical = join(logicalDir, entry.name);
-			const relPath = toPosixPath(relative(root, logical));
-			const shouldIncludeMarkdownFile =
-				isFile &&
-				entry.name.endsWith(".md") &&
-				!ig.ignores(relPath) &&
-				((mode === "pi" && logicalDir === root) || (mode === "agents" && logicalDir !== root));
-			if (shouldIncludeMarkdownFile) {
+			if (isFile && includeFile) {
 				addEntry(fullPath, logical);
 				continue;
 			}
 
-			if (!isDir) continue;
-			if (ig.ignores(`${relPath}/`)) continue;
+			if (!isDir || !includeDirectory) continue;
 
 			const selected = selection?.selectPath(fullPath) ?? fullPath;
 			entries.push(...collectSkillEntries(selected, mode, ig, root, selection, logical, branch));
@@ -623,6 +629,7 @@ function collectAutoPromptEntries(dir: string, selectPath: (path: string) => str
 			if (entry.name.startsWith(".")) continue;
 			if (entry.name === "node_modules") continue;
 
+			if (!entry.name.endsWith(".md") || ig.ignores(entry.name)) continue;
 			const fullPath = join(dir, entry.name);
 			let isFile = entry.isFile();
 			if (entry.isSymbolicLink()) {
@@ -633,10 +640,7 @@ function collectAutoPromptEntries(dir: string, selectPath: (path: string) => str
 				}
 			}
 
-			const relPath = toPosixPath(relative(dir, fullPath));
-			if (ig.ignores(relPath)) continue;
-
-			if (isFile && entry.name.endsWith(".md")) {
+			if (isFile) {
 				entries.push(fullPath);
 			}
 		}
@@ -660,6 +664,7 @@ function collectAutoThemeEntries(dir: string, selectPath: (path: string) => stri
 			if (entry.name.startsWith(".")) continue;
 			if (entry.name === "node_modules") continue;
 
+			if (!entry.name.endsWith(".json") || ig.ignores(entry.name)) continue;
 			const fullPath = join(dir, entry.name);
 			let isFile = entry.isFile();
 			if (entry.isSymbolicLink()) {
@@ -670,10 +675,7 @@ function collectAutoThemeEntries(dir: string, selectPath: (path: string) => stri
 				}
 			}
 
-			const relPath = toPosixPath(relative(dir, fullPath));
-			if (ig.ignores(relPath)) continue;
-
-			if (isFile && entry.name.endsWith(".json")) {
+			if (isFile) {
 				entries.push(fullPath);
 			}
 		}
@@ -749,6 +751,9 @@ function collectAutoExtensionEntries(
 			if (entry.name.startsWith(".")) continue;
 			if (entry.name === "node_modules") continue;
 
+			const includeFile = (entry.name.endsWith(".ts") || entry.name.endsWith(".js")) && !ig.ignores(entry.name);
+			const includeDirectory = !ig.ignores(`${entry.name}/`);
+			if (entry.isSymbolicLink() && !includeFile && !includeDirectory) continue;
 			const fullPath = join(dir, entry.name);
 			let isDir = entry.isDirectory();
 			let isFile = entry.isFile();
@@ -763,14 +768,10 @@ function collectAutoExtensionEntries(
 				}
 			}
 
-			const relPath = toPosixPath(relative(dir, fullPath));
-			const ignorePath = isDir ? `${relPath}/` : relPath;
-			if (ig.ignores(ignorePath)) continue;
-
-			if (isFile && (entry.name.endsWith(".ts") || entry.name.endsWith(".js"))) {
+			if (isFile && includeFile) {
 				entries.push(fullPath);
 				if (recordDirect || originalDir !== dir) rememberAlias?.(fullPath, join(originalDir, entry.name));
-			} else if (isDir) {
+			} else if (isDir && includeDirectory) {
 				const resolvedEntries = discover(join(originalDir, entry.name), selectPath(fullPath));
 				if (resolvedEntries) {
 					entries.push(...resolvedEntries);
@@ -1018,17 +1019,46 @@ export function redirectGitRevisionPath(
 
 	if (directOnly) return select(path, logical);
 
+	const root = canonicalizePath(logical);
+	const maxHops = 40;
+
 	function readLinkTarget(component: string): string | undefined {
 		try {
 			const link = readlinkSync(component);
 			let parent = realpathSync(dirname(component));
 			let suffix = link;
 			if (process.platform !== "win32" && link.split("/").includes("..")) {
-				// Interpret parent segments after resolving directory links.
+				// Resolve the prefix one component at a time so parent segments cannot
+				// hide a link inside a retained checkout or an exit from that checkout.
 				const parts = link.split("/");
 				const lastParent = parts.lastIndexOf("..");
-				const prefix = parts.slice(0, lastParent + 1).join("/");
-				parent = realpathSync.native(isAbsolute(link) ? prefix : `${parent}/${prefix}`);
+				const pending = parts.slice(0, lastParent + 1);
+				if (isAbsolute(link)) parent = sep;
+				let hops = 0;
+				while (pending.length > 0) {
+					const selected = select(parent, logical) ?? select(parent, root);
+					const retained = selected !== undefined && (selected !== parent || logical === active);
+					const part = pending.shift();
+					if (!part || part === ".") continue;
+					if (part === "..") {
+						parent = dirname(parent);
+						if (retained && select(parent, logical) === undefined && select(parent, root) === undefined)
+							return "";
+						continue;
+					}
+					const child = join(parent, part);
+					const stats = lstatSync(child);
+					if (stats.isSymbolicLink()) {
+						if (retained) return "";
+						if (++hops > maxHops) return undefined;
+						const target = readlinkSync(child);
+						if (isAbsolute(target)) parent = sep;
+						pending.unshift(...target.split("/"));
+					} else {
+						if (!stats.isDirectory()) return undefined;
+						parent = realpathSync.native(child);
+					}
+				}
 				suffix = parts.slice(lastParent + 1).join("/");
 			}
 			return resolve(parent, suffix);
@@ -1037,11 +1067,9 @@ export function redirectGitRevisionPath(
 		}
 	}
 
-	const root = canonicalizePath(logical);
 	const seen = new Set<string>();
 	let candidate = path;
 	// Check the checkout at each hop before following links inside its retained revision.
-	const maxHops = 40;
 	for (let hop = 0; hop <= maxHops && !seen.has(candidate); hop++) {
 		seen.add(candidate);
 		const selected = select(candidate, logical) ?? select(candidate, root);
@@ -1049,17 +1077,41 @@ export function redirectGitRevisionPath(
 			onBoundary?.(hop);
 			return selected;
 		}
-		if (hop === maxHops) break;
 		const prefixes: string[] = [];
 		for (let prefix = candidate; dirname(prefix) !== prefix; prefix = dirname(prefix)) prefixes.push(prefix);
 		let next: string | undefined;
 		for (const prefix of prefixes.reverse()) {
+			let stats: Stats | undefined;
+			try {
+				stats = lstatSync(prefix, { throwIfNoEntry: false });
+				if (stats?.isDirectory()) {
+					// Resolve only the directory already reached, not links in the suffix.
+					const directory = realpathSync.native(prefix);
+					if (directory !== prefix) {
+						const match = select(join(directory, candidate.slice(prefix.length)), root);
+						if (match !== undefined && match !== candidate) {
+							onBoundary?.(hop);
+							return match;
+						}
+					}
+				}
+			} catch {
+				break;
+			}
+			if (!stats) break;
+			if (!stats.isSymbolicLink()) continue;
+			if (hop === maxHops) break;
 			const target = readLinkTarget(prefix);
+			if (target === "") {
+				onBoundary?.(hop + 1);
+				return "";
+			}
 			if (target !== undefined) {
 				next = join(target, candidate.slice(prefix.length));
 				break;
 			}
 		}
+		if (hop === maxHops) break;
 		if (next === undefined) {
 			const canonical = select(canonicalizePath(candidate), root);
 			if (canonical !== undefined && canonical !== candidate) onBoundary?.(hop);
@@ -3824,6 +3876,14 @@ export class DefaultPackageManager implements PackageManager {
 				}
 			}
 			if (next === undefined) return selected;
+			if (next === "") {
+				blockedCheckoutFailures?.add({
+					source: path,
+					scope: "user",
+					message: "Cannot safely select a Git revision through a parent-relative symlink; resource skipped",
+				});
+				return "";
+			}
 			if (seen.has(next)) break;
 			seen.add(next);
 			selected = next;
