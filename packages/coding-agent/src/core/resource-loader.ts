@@ -559,7 +559,12 @@ export class DefaultResourceLoader implements ResourceLoader {
 		this.settingsManager.setProjectTrusted(false);
 		await this.settingsManager.reload();
 		const temporaryGit = await this.packageManager.prepareTemporaryGitSources(this.additionalExtensionPaths);
-		const resolved = await this.packageManager.resolve(undefined, temporaryGit);
+		const resolved = await this.packageManager.resolve(
+			undefined,
+			temporaryGit,
+			undefined,
+			(path) => !this.isProjectManagedExtensionSource(path),
+		);
 		const extensions = await this.loadCurrentExtensionSet({ includeInlineFactories: true }, temporaryGit, resolved);
 		return { extensions, temporaryGit, configuredGitCheckouts: resolved.configuredGitCheckouts };
 	}
@@ -586,8 +591,21 @@ export class DefaultResourceLoader implements ResourceLoader {
 		// reload() preserves SettingsManager.projectTrusted and reloads settings for that trust state.
 		await this.settingsManager.reload();
 		temporaryGit ??= await this.packageManager.prepareTemporaryGitSources(this.additionalExtensionPaths);
-		const resolvedPaths = await this.packageManager.resolve(undefined, temporaryGit, bootstrapCheckouts);
-		const cliExtensionPaths = await this.packageManager.resolveExtensionSources(this.additionalExtensionPaths, {
+		const projectTrusted = this.settingsManager.isProjectTrusted();
+		const allowExtensionPath = projectTrusted
+			? undefined
+			: (path: string) => !this.isProjectManagedExtensionSource(path);
+		const resolvedPaths = await this.packageManager.resolve(
+			undefined,
+			temporaryGit,
+			bootstrapCheckouts,
+			allowExtensionPath,
+		);
+		const extensionSources = projectTrusted
+			? this.additionalExtensionPaths
+			: this.additionalExtensionPaths.filter((source) => !this.isProjectManagedExtensionSource(source));
+		const cliExtensionPaths = await this.packageManager.resolveExtensionSources(extensionSources, {
+			allowExtensionPath,
 			temporary: true,
 			temporaryGit,
 			gitRevisions: resolvedPaths.gitRevisions,
@@ -650,13 +668,18 @@ export class DefaultResourceLoader implements ResourceLoader {
 			themes: metadataFor(this.noThemes ? [] : resolvedPaths.themes, cliExtensionPaths.themes),
 		};
 
-		const extensionPaths = (
-			this.noExtensions ? cliEnabledExtensions : this.mergePaths(cliEnabledExtensions, enabledExtensions)
-		).filter(
-			(path) =>
-				!path.startsWith(BUILTIN_PATH_PREFIX) ||
-				!this.disabledBuiltinExtensions.has(path.slice(BUILTIN_PATH_PREFIX.length)),
-		);
+		// Filter before merging so a denied alias cannot displace an authorized path.
+		const allowedPaths = (paths: string[]) =>
+			paths.filter(
+				(path) =>
+					(projectTrusted || !this.isProjectManagedExtensionSource(path)) &&
+					(!path.startsWith(BUILTIN_PATH_PREFIX) ||
+						!this.disabledBuiltinExtensions.has(path.slice(BUILTIN_PATH_PREFIX.length))),
+			);
+		const allowedCliPaths = allowedPaths(cliEnabledExtensions);
+		const extensionPaths = this.noExtensions
+			? allowedCliPaths
+			: this.mergePaths(allowedCliPaths, allowedPaths(enabledExtensions));
 
 		const packageWarnings = collectExtensionPackageWarnings(extensionPaths, metadataByPath);
 		const selectionFailures = new Set<PackageInstallFailure>();
@@ -783,20 +806,30 @@ export class DefaultResourceLoader implements ResourceLoader {
 
 	private isProjectManagedExtensionSource(source: string): boolean {
 		if (!isLocalPath(source)) return false;
-		const path = this.resolveResourcePath(source);
 		const root = join(this.cwd, CONFIG_DIR_NAME, "git");
 		const canonicalRoot = canonicalizePath(root);
 		const inside = (candidate: string) => isPathWithin(canonicalRoot, canonicalizePath(candidate));
-		if (isPathWithin(root, path)) return true;
-		for (let candidate = path; ; candidate = dirname(candidate)) {
-			if (inside(candidate)) return true;
-			try {
-				if (inside(resolve(canonicalizePath(dirname(candidate)), readlinkSync(candidate)))) return true;
-			} catch {
-				// Ordinary path components are not links.
+		const declaredPath = this.resolveResourcePath(source);
+		// Discovery and directory entry resolution can supply paths with significant whitespace.
+		const paths = new Set([
+			resolvePath(source, this.cwd),
+			declaredPath,
+			this.resolveExtensionLoadPath(source),
+			this.resolveExtensionLoadPath(declaredPath),
+		]);
+		for (const path of paths) {
+			if (isPathWithin(root, path)) return true;
+			for (let candidate = path; ; candidate = dirname(candidate)) {
+				if (inside(candidate)) return true;
+				try {
+					if (inside(resolve(canonicalizePath(dirname(candidate)), readlinkSync(candidate)))) return true;
+				} catch {
+					// Ordinary path components are not links.
+				}
+				if (dirname(candidate) === candidate) break;
 			}
-			if (dirname(candidate) === candidate) return false;
 		}
+		return false;
 	}
 
 	private async loadCurrentExtensionSet(
@@ -807,6 +840,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 		// Project-managed CLI aliases wait until checkout selection can use trusted settings.
 		const sources = this.additionalExtensionPaths.filter((source) => !this.isProjectManagedExtensionSource(source));
 		const cliExtensionPaths = await this.packageManager.resolveExtensionSources(sources, {
+			allowExtensionPath: (path) => !this.isProjectManagedExtensionSource(path),
 			temporary: true,
 			temporaryGit,
 			gitRevisions: resolvedPaths.gitRevisions,

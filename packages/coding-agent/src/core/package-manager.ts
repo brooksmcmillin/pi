@@ -1400,6 +1400,7 @@ export class DefaultPackageManager implements PackageManager {
 		onMissing?: (source: string) => Promise<MissingSourceAction>,
 		temporaryGit?: TemporaryGitSelection,
 		bootstrapCheckouts?: ReadonlyMap<string, string>,
+		allowExtensionPath?: (path: string) => boolean,
 	): Promise<ResolvedPaths> {
 		const accumulator = this.createAccumulator();
 		accumulator.gitRevisions = new Map(temporaryGit?.gitRevisions);
@@ -1514,7 +1515,7 @@ export class DefaultPackageManager implements PackageManager {
 		}
 
 		return {
-			...this.toResolvedPaths(accumulator),
+			...this.toResolvedPaths(accumulator, allowExtensionPath),
 			installFailures,
 			gitRevisions: accumulator.gitRevisions,
 			unavailableCheckouts: accumulator.unavailableCheckouts,
@@ -1550,6 +1551,7 @@ export class DefaultPackageManager implements PackageManager {
 			gitRevisions?: ReadonlyMap<string, string>;
 			temporaryGit?: TemporaryGitSelection;
 			unavailableCheckouts?: UnavailableGitCheckouts;
+			allowExtensionPath?: (path: string) => boolean;
 		},
 	): Promise<ResolvedPaths> {
 		const accumulator = this.createAccumulator();
@@ -1580,7 +1582,11 @@ export class DefaultPackageManager implements PackageManager {
 				failures.push(failure);
 			}
 		}
-		return { ...this.toResolvedPaths(accumulator), installFailures: failures, missingLocalPaths };
+		return {
+			...this.toResolvedPaths(accumulator, options?.allowExtensionPath),
+			installFailures: failures,
+			missingLocalPaths,
+		};
 	}
 
 	listConfiguredPackages(): ConfiguredPackage[] {
@@ -4246,9 +4252,13 @@ export class DefaultPackageManager implements PackageManager {
 		};
 	}
 
-	private toResolvedPaths(accumulator: ResourceAccumulator): ResolvedPaths {
+	private toResolvedPaths(
+		accumulator: ResourceAccumulator,
+		allowExtensionPath?: (path: string) => boolean,
+	): ResolvedPaths {
 		const mapToResolved = (
 			entries: Map<string, { metadata: PathMetadata; enabled: boolean }>,
+			allowPath?: (path: string) => boolean,
 		): ResolvedResource[] => {
 			const resolved = Array.from(entries.entries()).map(([path, { metadata, enabled }]) => ({
 				path,
@@ -4259,6 +4269,7 @@ export class DefaultPackageManager implements PackageManager {
 
 			const seen = new Set<string>();
 			return resolved.filter((entry) => {
+				if (allowPath && !allowPath(entry.path)) return false;
 				const pathKey = getResourcePathKey(entry.path);
 				if (seen.has(pathKey)) return false;
 				seen.add(pathKey);
@@ -4267,7 +4278,7 @@ export class DefaultPackageManager implements PackageManager {
 		};
 
 		return {
-			extensions: mapToResolved(accumulator.extensions),
+			extensions: mapToResolved(accumulator.extensions, allowExtensionPath),
 			skills: mapToResolved(accumulator.skills),
 			prompts: mapToResolved(accumulator.prompts),
 			themes: mapToResolved(accumulator.themes),
