@@ -622,7 +622,8 @@ async function loadExtensionModule(
 	if (checkEntry) {
 		const entry = jiti.esmResolve(importPath);
 		importPath = selectDirectoryEntry(entry.startsWith("file:") ? fileURLToPath(entry) : entry);
-		if (!importPath) return null;
+		// Do not let the importer resolve another entry after selection and admission.
+		if (!importPath || !fs.statSync(importPath, { throwIfNoEntry: false })?.isFile()) return null;
 		if (isCurrentCacheToken(cacheToken)) {
 			const cachedFactory = extensionCache.get(importPath);
 			if (cachedFactory) return cachedFactory;

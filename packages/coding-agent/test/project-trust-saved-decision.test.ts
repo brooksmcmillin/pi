@@ -126,6 +126,21 @@ describe("saved project trust for projects without trust-requiring resources", (
 		expect(await probeProjectTrust(dirs)).toBe(true);
 	}, 30_000);
 
+	it.each([
+		["never", false],
+		["always", true],
+	] as const)(
+		"applies the %s default when the managed Git store triggers startup trust",
+		async (setting, trusted) => {
+			const dirs = setup();
+			mkdirSync(join(dirs.projectDir, ".pi", "git"), { recursive: true });
+			writeFileSync(join(dirs.agentDir, "settings.json"), JSON.stringify({ defaultProjectTrust: setting }));
+
+			expect(await probeProjectTrust(dirs)).toBe(trusted);
+		},
+		30_000,
+	);
+
 	it("resolveProjectTrusted honors the saved decision before auto-trust", async () => {
 		const dirs = setup();
 		const trustStore = new ProjectTrustStore(dirs.agentDir);

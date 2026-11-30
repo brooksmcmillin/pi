@@ -216,6 +216,11 @@ class ConfigSelectorHeader implements Component {
 		return [
 			truncateToWidth(`${title}${" ".repeat(spacing)}${hint}`, width, ""),
 			truncateToWidth(scopeHint, width, ""),
+			truncateToWidth(
+				theme.fg("muted", "[x] Configured to load; project trust can still block extensions."),
+				width,
+				"",
+			),
 		];
 	}
 }
