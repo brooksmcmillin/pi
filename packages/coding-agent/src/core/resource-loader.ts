@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, readlinkSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { detectCapabilities, getTerminalColorMode, type TerminalColorMode } from "@earendil-works/pi-tui";
 import chalk from "chalk";
@@ -49,6 +49,7 @@ import {
 	type SourceInfo,
 } from "./source-info.ts";
 import { resetTimings } from "./timings.ts";
+import { isProjectManagedExtensionSource } from "./trust-manager.ts";
 
 export interface ResourceExtensionPaths {
 	skillPaths?: Array<{ path: string; metadata: PathMetadata }>;
@@ -805,31 +806,7 @@ export class DefaultResourceLoader implements ResourceLoader {
 	}
 
 	private isProjectManagedExtensionSource(source: string): boolean {
-		if (!isLocalPath(source)) return false;
-		const root = join(this.cwd, CONFIG_DIR_NAME, "git");
-		const canonicalRoot = canonicalizePath(root);
-		const inside = (candidate: string) => isPathWithin(canonicalRoot, canonicalizePath(candidate));
-		const declaredPath = this.resolveResourcePath(source);
-		// Discovery and directory entry resolution can supply paths with significant whitespace.
-		const paths = new Set([
-			resolvePath(source, this.cwd),
-			declaredPath,
-			this.resolveExtensionLoadPath(source),
-			this.resolveExtensionLoadPath(declaredPath),
-		]);
-		for (const path of paths) {
-			if (isPathWithin(root, path)) return true;
-			for (let candidate = path; ; candidate = dirname(candidate)) {
-				if (inside(candidate)) return true;
-				try {
-					if (inside(resolve(canonicalizePath(dirname(candidate)), readlinkSync(candidate)))) return true;
-				} catch {
-					// Ordinary path components are not links.
-				}
-				if (dirname(candidate) === candidate) break;
-			}
-		}
-		return false;
+		return isProjectManagedExtensionSource(this.cwd, source);
 	}
 
 	private async loadCurrentExtensionSet(
@@ -908,12 +885,13 @@ export class DefaultResourceLoader implements ResourceLoader {
 		if (projectTrusted && !gitRevisions?.size && !unavailableCheckouts?.size) return;
 		return (entry: string) => {
 			if (!projectTrusted && this.isProjectManagedExtensionSource(entry)) return "";
-			return DefaultPackageManager.selectGitResourcePath(
+			const selected = DefaultPackageManager.selectGitResourcePath(
 				entry,
 				gitRevisions,
 				unavailableCheckouts,
 				directoryFailures,
 			);
+			return selected && !projectTrusted && this.isProjectManagedExtensionSource(selected) ? "" : selected;
 		};
 	}
 

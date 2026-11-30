@@ -318,6 +318,21 @@ Content`,
 			expect(result.prompts.some((r) => r.path === promptPath && !r.enabled)).toBe(true);
 		});
 
+		it("falls back to a sibling when the configured directory's conventional entry is excluded", async () => {
+			const directory = join(tempDir, "extension-fallback");
+			mkdirSync(directory);
+			const conventional = join(directory, "index.ts");
+			const sibling = join(directory, "sibling.ts");
+			writeFileSync(conventional, "export default function() {}");
+			writeFileSync(sibling, "export default function() {}");
+			settingsManager.setExtensionPaths([directory]);
+
+			const paths = async (allow?: (path: string) => boolean) =>
+				(await packageManager.resolve(undefined, undefined, undefined, allow)).extensions.map(({ path }) => path);
+			expect(await paths()).toEqual([conventional]);
+			expect(await paths((path) => path !== conventional)).toEqual([sibling]);
+		});
+
 		it("should resolve directory with package.json pi.extensions in extensions setting", async () => {
 			// Create a package with pi.extensions in package.json
 			const pkgDir = join(tempDir, "my-extensions-pkg");

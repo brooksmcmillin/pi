@@ -37,7 +37,11 @@ import { DefaultPackageManager, isOfflineModeEnabled } from "./core/package-mana
 import { type AppMode, resolveProjectTrusted } from "./core/project-trust.ts";
 import { DefaultResourceLoader, formatPackageInstallWarning, isBuiltinExtension } from "./core/resource-loader.ts";
 import { SettingsManager } from "./core/settings-manager.ts";
-import { hasTrustRequiringProjectResources, ProjectTrustStore } from "./core/trust-manager.ts";
+import {
+	hasTrustRequiringProjectResources,
+	isProjectManagedExtensionSource,
+	ProjectTrustStore,
+} from "./core/trust-manager.ts";
 import { spawnProcess, spawnProcessSync, waitForChildProcess } from "./utils/child-process.ts";
 import { canonicalizePath, getCwdRelativePath } from "./utils/paths.ts";
 import { getPiUserAgent } from "./utils/pi-user-agent.ts";
@@ -947,7 +951,7 @@ export async function handleConfigCommand(
 		agentDir,
 		settingsManager: globalSettingsManager,
 		builtinExtensions,
-	}).resolve();
+	}).resolve(undefined, undefined, undefined, (path) => !isProjectManagedExtensionSource(cwd, path));
 	const projectResolvedPaths = settingsManager.isProjectTrusted()
 		? await new DefaultPackageManager({ cwd, agentDir, settingsManager, builtinExtensions }).resolve()
 		: globalResolvedPaths;

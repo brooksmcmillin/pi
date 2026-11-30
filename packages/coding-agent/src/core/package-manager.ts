@@ -268,6 +268,7 @@ interface ResourceAccumulator {
 	gitRevisions: Map<string, string>;
 	unavailableCheckouts: Map<string, { matchTarget: string; failure: PackageInstallFailure }>;
 	blockedCheckoutFailures: Set<PackageInstallFailure>;
+	allowExtensionPath?: (path: string) => boolean;
 	extensions: Map<string, { metadata: PathMetadata; enabled: boolean }>;
 	skills: Map<string, { metadata: PathMetadata; enabled: boolean }>;
 	prompts: Map<string, { metadata: PathMetadata; enabled: boolean }>;
@@ -721,15 +722,24 @@ function collectAutoExtensionEntries(
 	selectPath = (path: string) => path,
 	rememberAlias?: (file: string, alias: string) => void,
 	recordDirect = false,
+	allowPath?: (path: string) => boolean,
 ): string[] {
-	const dir = selectPath(originalDir);
+	const selectForDiscovery = (path: string) => {
+		if (allowPath && !allowPath(path)) return "";
+		const selected = selectPath(path);
+		return selected && allowPath && !allowPath(selected) ? "" : selected;
+	};
+	const dir = selectForDiscovery(originalDir);
 	const entries: string[] = [];
 	if (!existsSync(dir)) return entries;
 
 	// First check if this directory itself has explicit extension entries (package.json or index)
 	const discover = (original: string, selected: string) => {
 		if (!selected) return null;
-		const files = resolveExtensionEntries(selected, selectPath);
+		const files = resolveExtensionEntries(selected, (path) => {
+			if (allowPath && !allowPath(join(original, relative(selected, path)))) return "";
+			return selectForDiscovery(path);
+		});
 		if ((recordDirect || original !== selected) && rememberAlias) {
 			for (const file of files ?? []) {
 				if (recordDirect || isPathInside(selected, file))
@@ -760,7 +770,7 @@ function collectAutoExtensionEntries(
 
 			if (entry.isSymbolicLink()) {
 				try {
-					const stats = statSync(selectPath(fullPath));
+					const stats = statSync(selectForDiscovery(fullPath));
 					isDir = stats.isDirectory();
 					isFile = stats.isFile();
 				} catch {
@@ -768,11 +778,11 @@ function collectAutoExtensionEntries(
 				}
 			}
 
-			if (isFile && includeFile) {
+			if (isFile && includeFile && (!allowPath || allowPath(fullPath))) {
 				entries.push(fullPath);
 				if (recordDirect || originalDir !== dir) rememberAlias?.(fullPath, join(originalDir, entry.name));
 			} else if (isDir && includeDirectory) {
-				const resolvedEntries = discover(join(originalDir, entry.name), selectPath(fullPath));
+				const resolvedEntries = discover(join(originalDir, entry.name), selectForDiscovery(fullPath));
 				if (resolvedEntries) {
 					entries.push(...resolvedEntries);
 				}
@@ -1403,6 +1413,7 @@ export class DefaultPackageManager implements PackageManager {
 		allowExtensionPath?: (path: string) => boolean,
 	): Promise<ResolvedPaths> {
 		const accumulator = this.createAccumulator();
+		accumulator.allowExtensionPath = allowExtensionPath;
 		accumulator.gitRevisions = new Map(temporaryGit?.gitRevisions);
 		accumulator.unavailableCheckouts = new Map(temporaryGit?.unavailableCheckouts);
 		const globalSettings = this.settingsManager.getGlobalSettings();
@@ -1555,6 +1566,7 @@ export class DefaultPackageManager implements PackageManager {
 		},
 	): Promise<ResolvedPaths> {
 		const accumulator = this.createAccumulator();
+		accumulator.allowExtensionPath = options?.allowExtensionPath;
 		accumulator.gitRevisions = new Map(options?.gitRevisions ?? options?.temporaryGit?.gitRevisions);
 		accumulator.unavailableCheckouts = new Map(
 			options?.unavailableCheckouts ?? options?.temporaryGit?.unavailableCheckouts,
@@ -3338,6 +3350,12 @@ export class DefaultPackageManager implements PackageManager {
 			accumulator.gitRevisions.size || accumulator.unavailableCheckouts.size
 				? (path: string) => this.selectConfiguredResource(path, accumulator)
 				: unchangedPath;
+		const extensionSelector = (path: string) => {
+			const allow = accumulator.allowExtensionPath;
+			if (allow && !allow(path)) return "";
+			const selected = selectPath(path);
+			return selected && allow && !allow(selected) ? "" : selected;
+		};
 		const manifest = readPiManifest(selectPath(join(packageRoot, "package.json")));
 		const changelogPath = resolvePackageChangelogPath(packageRoot, manifest, selectPath);
 		if (changelogPath) {
@@ -3350,6 +3368,7 @@ export class DefaultPackageManager implements PackageManager {
 			for (const resourceType of RESOURCE_TYPES) {
 				const patterns = filter[resourceType];
 				const target = this.getTargetMap(accumulator, resourceType);
+				const resourceSelector = resourceType === "extensions" ? extensionSelector : selectPath;
 				if (filter.autoload === false) {
 					this.applyPackageDeltaFilter(
 						packageRoot,
@@ -3359,7 +3378,7 @@ export class DefaultPackageManager implements PackageManager {
 						metadata,
 						filterRoot,
 						manifest,
-						selectPath,
+						resourceSelector,
 					);
 				} else if (patterns !== undefined) {
 					this.applyPackageFilter(
@@ -3370,10 +3389,10 @@ export class DefaultPackageManager implements PackageManager {
 						metadata,
 						filterRoot,
 						manifest,
-						selectPath,
+						resourceSelector,
 					);
 				} else {
-					this.collectDefaultResources(packageRoot, resourceType, target, metadata, manifest, selectPath);
+					this.collectDefaultResources(packageRoot, resourceType, target, metadata, manifest, resourceSelector);
 				}
 			}
 			return true;
@@ -3388,7 +3407,7 @@ export class DefaultPackageManager implements PackageManager {
 					resourceType,
 					this.getTargetMap(accumulator, resourceType),
 					metadata,
-					selectPath,
+					resourceType === "extensions" ? extensionSelector : selectPath,
 				);
 			}
 			return true;
@@ -3397,8 +3416,9 @@ export class DefaultPackageManager implements PackageManager {
 		let hasAnyDir = false;
 		for (const resourceType of RESOURCE_TYPES) {
 			const dir = join(packageRoot, resourceType);
-			if (existsSync(selectPath(dir))) {
-				const { allFiles, aliases } = this.collectSelectedPackagePaths([dir], resourceType, selectPath, true);
+			const resourceSelector = resourceType === "extensions" ? extensionSelector : selectPath;
+			if (existsSync(resourceSelector(dir))) {
+				const { allFiles, aliases } = this.collectSelectedPackagePaths([dir], resourceType, resourceSelector, true);
 				for (const f of allFiles) {
 					this.addResource(
 						this.getTargetMap(accumulator, resourceType),
@@ -3714,7 +3734,12 @@ export class DefaultPackageManager implements PackageManager {
 		const { allFiles, aliases, filesBySpelling } = this.collectSelectedPackagePaths(
 			plain.map((entry) => this.resolvePathFromBase(entry, baseDir)),
 			resourceType,
-			(path) => this.selectConfiguredResource(path, accumulator),
+			(path) => {
+				const allow = resourceType === "extensions" ? accumulator.allowExtensionPath : undefined;
+				if (allow && !allow(path)) return "";
+				const selected = this.selectConfiguredResource(path, accumulator);
+				return selected && allow && !allow(selected) ? "" : selected;
+			},
 		);
 
 		// pi config saves exact paths relative to the settings directory. Resolve them through
@@ -4042,7 +4067,13 @@ export class DefaultPackageManager implements PackageManager {
 			// Project extensions from .pi/
 			addResources(
 				"extensions",
-				collectAutoExtensionEntries(projectDirs.extensions, selectPath, rememberAlias),
+				collectAutoExtensionEntries(
+					projectDirs.extensions,
+					selectPath,
+					rememberAlias,
+					false,
+					accumulator.allowExtensionPath,
+				),
 				projectMetadata,
 				projectOverrides.extensions,
 				projectBaseDir,
@@ -4094,7 +4125,13 @@ export class DefaultPackageManager implements PackageManager {
 		// User extensions from ~/.pi/agent/
 		addResources(
 			"extensions",
-			collectAutoExtensionEntries(userDirs.extensions, selectPath, rememberAlias),
+			collectAutoExtensionEntries(
+				userDirs.extensions,
+				selectPath,
+				rememberAlias,
+				false,
+				accumulator.allowExtensionPath,
+			),
 			userMetadata,
 			userOverrides.extensions,
 			globalBaseDir,
