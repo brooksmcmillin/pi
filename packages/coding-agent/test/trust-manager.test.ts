@@ -65,6 +65,12 @@ describe("ProjectTrustStore", () => {
 		}
 	});
 
+	it("requires a project trust decision for a managed Git store alone", () => {
+		expect(hasTrustRequiringProjectResources(cwd)).toBe(false);
+		mkdirSync(join(cwd, ".pi", "git"), { recursive: true });
+		expect(hasTrustRequiringProjectResources(cwd)).toBe(true);
+	});
+
 	// Regression test for https://github.com/earendil-works/pi/issues/10488
 	it("ignores the user .agents/skills dir when HOME differs only by case on Windows", () => {
 		const originalHome = process.env.HOME;

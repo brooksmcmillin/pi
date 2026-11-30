@@ -1,9 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import lockfile from "proper-lockfile";
 import { CONFIG_DIR_NAME } from "../config.ts";
-import { canonicalizePath, pathsEqual, resolvePath } from "../utils/paths.ts";
+import { canonicalizePath, isLocalPath, isPathWithin, pathsEqual, resolvePath } from "../utils/paths.ts";
 import { stripBom } from "../utils/text.ts";
 
 export type ProjectTrustDecision = boolean | null;
@@ -31,12 +31,42 @@ const TRUST_REQUIRING_PROJECT_CONFIG_RESOURCES = [
 	"settings.json",
 	"mcp.json",
 	"extensions",
+	"git",
 	"skills",
 	"prompts",
 	"themes",
 	"SYSTEM.md",
 	"APPEND_SYSTEM.md",
 ] as const;
+
+/** Identify extension sources that must wait for project trust. */
+export function isProjectManagedExtensionSource(cwd: string, source: string): boolean {
+	if (!isLocalPath(source)) return false;
+	const root = join(cwd, CONFIG_DIR_NAME, "git");
+	const canonicalRoot = canonicalizePath(root);
+	const inside = (candidate: string) => isPathWithin(canonicalRoot, canonicalizePath(candidate));
+	const declaredPath = resolvePath(source, cwd, { trim: true });
+	// Discovery and directory entry resolution can supply paths with significant whitespace.
+	const paths = new Set([
+		resolvePath(source, cwd),
+		declaredPath,
+		resolvePath(source, cwd, { normalizeUnicodeSpaces: true }),
+		resolvePath(declaredPath, cwd, { normalizeUnicodeSpaces: true }),
+	]);
+	for (const path of paths) {
+		if (isPathWithin(root, path)) return true;
+		for (let candidate = path; ; candidate = dirname(candidate)) {
+			if (inside(candidate)) return true;
+			try {
+				if (inside(resolve(canonicalizePath(dirname(candidate)), readlinkSync(candidate)))) return true;
+			} catch {
+				// Ordinary path components are not links.
+			}
+			if (dirname(candidate) === candidate) break;
+		}
+	}
+	return false;
+}
 
 function normalizeCwd(cwd: string): string {
 	return canonicalizePath(resolvePath(cwd));

@@ -39,6 +39,7 @@ Pi requires a project-trust decision when it finds any of these resources from t
 - `.pi/settings.json`
 - `.pi/mcp.json`
 - `.pi/extensions`, `.pi/skills`, `.pi/prompts`, or `.pi/themes`
+- `.pi/git` (the project-managed Git package store)
 - `.pi/SYSTEM.md` or `.pi/APPEND_SYSTEM.md`
 - project `.agents/skills` in the current directory or an ancestor directory
 
