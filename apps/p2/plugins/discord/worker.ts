@@ -118,28 +118,23 @@ export default defineFacet((host) => {
 		const worker = workerOf(self);
 		const placements = self.registry(ConversationLocations);
 		return {
-			variant: "server",
-			members: {
-				check: async ({ sandbox }, ctx) => {
-					if (!worker().liveness.relocating) throw new Error("Link inspection requires an idle worker fence");
-					const placement = placements.value.get("subagents");
-					if (!placement) throw new Error("Subagent placement is unavailable");
-					const context = durableContext(ctx);
-					let cursor: Cursor | undefined;
-					do {
-						const page = await harness().durable.commit((tx) => tx.scanConversations({}, 100, cursor), context);
-						for (const conversation of page.items) {
-							const own = await placement.own(harness().durable, conversation.id, context);
-							if (own && own.env !== sandbox)
-								throw new Error(
-									`Conversation ${conversation.id} works outside the selected sandbox ${sandbox}`,
-								);
-						}
-						cursor = page.next;
-					} while (cursor !== undefined);
-					if (!worker().liveness.relocating) throw new Error("The link inspection fence was lost");
-					return { generation: worker().init.generation };
-				},
+			check: async ({ sandbox }, ctx) => {
+				if (!worker().liveness.relocating) throw new Error("Link inspection requires an idle worker fence");
+				const placement = placements.value.get("subagents");
+				if (!placement) throw new Error("Subagent placement is unavailable");
+				const context = durableContext(ctx);
+				let cursor: Cursor | undefined;
+				do {
+					const page = await harness().durable.commit((tx) => tx.scanConversations({}, 100, cursor), context);
+					for (const conversation of page.items) {
+						const own = await placement.own(harness().durable, conversation.id, context);
+						if (own && own.env !== sandbox)
+							throw new Error(`Conversation ${conversation.id} works outside the selected sandbox ${sandbox}`);
+					}
+					cursor = page.next;
+				} while (cursor !== undefined);
+				if (!worker().liveness.relocating) throw new Error("The link inspection fence was lost");
+				return { generation: worker().init.generation };
 			},
 		};
 	});
@@ -169,195 +164,186 @@ export default defineFacet((host) => {
 			return done.finally(() => pending.delete(controller));
 		};
 		return {
-			variant: "server",
-			members: {
-				deliver: ({ generation, conversation, requestId, author, text, context, files: downloads }, call) =>
-					admit(generation, call, async (ctx) => {
-						await lockMirror.sync(ctx);
-						const durable = harness().durable;
-						const target = conversation ?? (await mainConversation(durable, durableContext(ctx)));
-						await durable.commit(async (tx) => {
-							const doc = await tx.doc(DiscordLinkDoc);
-							if (generation <= doc.revokedThrough) throw forbidden("The Discord link was revoked");
-							doc.link = { generation, channel: context.channel, guild: context.guild };
-							if (conversation !== undefined && context.thread !== undefined)
-								doc.threads[String(conversation)] = context.thread;
-						}, durableContext(ctx));
-						const ids: { id: string; name: string }[] = [];
-						for (const file of downloads) {
-							const id = await download(files, file, ctx);
-							if (id) ids.push({ id, name: file.name });
-						}
-						const resolved = ids.length
-							? await attachments.resolve({ ids: ids.map((entry) => entry.id), conversation: target }, ctx)
-							: [];
-						const who = { kind: "guest" as const, id: `discord:${author.id}`, name: `${author.name} · Discord` };
-						const data: MessageData & { discord: typeof context } = {
-							author: who,
-							text,
-							attachments: ids,
-							discord: context,
-						};
-						const chat = await awaitWithContext(call.get(Conversation, { conversation: target }), ctx);
-						await active(generation, ctx);
-						const { submissionId } = await chat.submit(
-							{
-								text,
-								requestId,
-								// A batch while a turn runs joins it: its answer replies to the newest mention.
-								whenBusy: "steer",
-								author: who,
-								...(resolved.length ? { files: resolved } : {}),
-								entry: { kind: DISCORD_BATCH, data },
-							},
-							ctx,
-						);
-						return { conversation: target, submissionId };
-					}),
-				unlinked: async ({ generation }, ctx) => {
-					revokedThrough = Math.max(revokedThrough, generation);
-					const finishing: Promise<unknown>[] = [];
-					for (const [controller, admission] of pending) {
-						if (admission.generation > generation) continue;
-						controller.abort();
-						finishing.push(admission.done);
-					}
-					await Promise.allSettled(finishing);
-					// This commit also follows any submission already on Durable's serialized commit line.
-					await harness().durable.commit(async (tx) => {
+			deliver: ({ generation, conversation, requestId, author, text, context, files: downloads }, call) =>
+				admit(generation, call, async (ctx) => {
+					await lockMirror.sync(ctx);
+					const durable = harness().durable;
+					const target = conversation ?? (await mainConversation(durable, durableContext(ctx)));
+					await durable.commit(async (tx) => {
 						const doc = await tx.doc(DiscordLinkDoc);
-						doc.revokedThrough = Math.max(doc.revokedThrough, generation);
-						if (doc.link && doc.link.generation <= generation) {
-							doc.link = null;
-							doc.threads = {};
-						}
+						if (generation <= doc.revokedThrough) throw forbidden("The Discord link was revoked");
+						doc.link = { generation, channel: context.channel, guild: context.guild };
+						if (conversation !== undefined && context.thread !== undefined)
+							doc.threads[String(conversation)] = context.thread;
 					}, durableContext(ctx));
-					return null;
-				},
-				turn: async ({ submissionId }, ctx) => {
+					const ids: { id: string; name: string }[] = [];
+					for (const file of downloads) {
+						const id = await download(files, file, ctx);
+						if (id) ids.push({ id, name: file.name });
+					}
+					const resolved = ids.length
+						? await attachments.resolve({ ids: ids.map((entry) => entry.id), conversation: target }, ctx)
+						: [];
+					const who = { kind: "guest" as const, id: `discord:${author.id}`, name: `${author.name} · Discord` };
+					const data: MessageData & { discord: typeof context } = {
+						author: who,
+						text,
+						attachments: ids,
+						discord: context,
+					};
+					const chat = await awaitWithContext(call.get(Conversation, { conversation: target }), ctx);
+					await active(generation, ctx);
+					const { submissionId } = await chat.submit(
+						{
+							text,
+							requestId,
+							// A batch while a turn runs joins it: its answer replies to the newest mention.
+							whenBusy: "steer",
+							author: who,
+							...(resolved.length ? { files: resolved } : {}),
+							entry: { kind: DISCORD_BATCH, data },
+						},
+						ctx,
+					);
+					return { conversation: target, submissionId };
+				}),
+			unlinked: async ({ generation }, ctx) => {
+				revokedThrough = Math.max(revokedThrough, generation);
+				const finishing: Promise<unknown>[] = [];
+				for (const [controller, admission] of pending) {
+					if (admission.generation > generation) continue;
+					controller.abort();
+					finishing.push(admission.done);
+				}
+				await Promise.allSettled(finishing);
+				// This commit also follows any submission already on Durable's serialized commit line.
+				await harness().durable.commit(async (tx) => {
+					const doc = await tx.doc(DiscordLinkDoc);
+					doc.revokedThrough = Math.max(doc.revokedThrough, generation);
+					if (doc.link && doc.link.generation <= generation) {
+						doc.link = null;
+						doc.threads = {};
+					}
+				}, durableContext(ctx));
+				return null;
+			},
+			turn: async ({ submissionId }, ctx) => {
+				const durable = harness().durable;
+				const context = durableContext(ctx);
+				const submission = await durable.submission(submissionId as SubmissionId, context);
+				// Gone: withdrawn while queued (a stop).
+				if (!submission) return { state: "stopped" as const };
+				const record = await submission.status(context);
+				if (record.type !== "input") return { state: "unanswered" as const, reason: "Not an input.", files: [] };
+				if (record.status === "queued" || record.status === "placed") return { state: "pending" as const };
+				if (record.status === "unanswered" && record.reason === "aborted") return { state: "stopped" as const };
+				// The turn's span: from its input (its message's time) to its answer, or until now without one.
+				const input =
+					record.entry === undefined
+						? undefined
+						: await entryOf(durable, record.conversationId, record.entry, context);
+				const start = input?.model?.[0]?.timestamp ?? 0;
+				if (record.status === "unanswered")
+					return {
+						state: "unanswered" as const,
+						reason: record.reason || "The turn ended without an answer.",
+						files: await offered(files, record.conversationId, start, Date.now(), ctx),
+					};
+				const answer = await entryOf(durable, record.conversationId, record.answer, context);
+				const message = answer?.model?.[0] as AssistantMessage | undefined;
+				if (message?.stopReason === "aborted") return { state: "stopped" as const };
+				const text = (message?.content ?? [])
+					.flatMap((part) => (part.type === "text" ? [part.text] : []))
+					.join("")
+					.trim();
+				const sent = await offered(files, record.conversationId, start, message?.timestamp ?? Date.now(), ctx);
+				return text || sent.length
+					? { state: "answered" as const, text, files: sent, answer: record.answer }
+					: {
+							state: "unanswered" as const,
+							reason:
+								message?.stopReason === "error"
+									? (message.errorMessage ?? "The model failed.")
+									: "The answer has no text.",
+							files: sent,
+						};
+			},
+			read: async ({ id, offset, length }, ctx) => {
+				const found = await findDownload(files, id, ctx);
+				if (!found) throw new Error("No such file");
+				return files.read({ id: found.file.id, offset, length }, ctx);
+			},
+			command: ({ generation, conversation, command }, call) =>
+				admit(generation, call, async (ctx) => {
 					const durable = harness().durable;
 					const context = durableContext(ctx);
-					const submission = await durable.submission(submissionId as SubmissionId, context);
-					// Gone: withdrawn while queued (a stop).
-					if (!submission) return { state: "stopped" as const };
-					const record = await submission.status(context);
-					if (record.type !== "input") return { state: "unanswered" as const, reason: "Not an input.", files: [] };
-					if (record.status === "queued" || record.status === "placed") return { state: "pending" as const };
-					if (record.status === "unanswered" && record.reason === "aborted") return { state: "stopped" as const };
-					// The turn's span: from its input (its message's time) to its answer, or until now without one.
-					const input =
-						record.entry === undefined
-							? undefined
-							: await entryOf(durable, record.conversationId, record.entry, context);
-					const start = input?.model?.[0]?.timestamp ?? 0;
-					if (record.status === "unanswered")
-						return {
-							state: "unanswered" as const,
-							reason: record.reason || "The turn ended without an answer.",
-							files: await offered(files, record.conversationId, start, Date.now(), ctx),
-						};
-					const answer = await entryOf(durable, record.conversationId, record.answer, context);
-					const message = answer?.model?.[0] as AssistantMessage | undefined;
-					if (message?.stopReason === "aborted") return { state: "stopped" as const };
-					const text = (message?.content ?? [])
-						.flatMap((part) => (part.type === "text" ? [part.text] : []))
-						.join("")
-						.trim();
-					const sent = await offered(files, record.conversationId, start, message?.timestamp ?? Date.now(), ctx);
-					return text || sent.length
-						? { state: "answered" as const, text, files: sent, answer: record.answer }
-						: {
-								state: "unanswered" as const,
-								reason:
-									message?.stopReason === "error"
-										? (message.errorMessage ?? "The model failed.")
-										: "The answer has no text.",
-								files: sent,
-							};
-				},
-				read: async ({ id, offset, length }, ctx) => {
-					const found = await findDownload(files, id, ctx);
-					if (!found) throw new Error("No such file");
-					return files.read({ id: found.file.id, offset, length }, ctx);
-				},
-				command: ({ generation, conversation, command }, call) =>
-					admit(generation, call, async (ctx) => {
-						const durable = harness().durable;
-						const context = durableContext(ctx);
-						const target = conversation ?? (await mainConversation(durable, context));
-						const chat = await awaitWithContext(call.get(Conversation, { conversation: target }), ctx);
-						// From Durable itself: the conversation's view may not have caught up with a compaction just started.
-						const live = await durable.snapshot(LiveDoc, target as ConversationId, context);
-						const inbox = await durable.snapshot(InboxDoc, target as ConversationId, context);
-						const queued = (inbox?.items ?? []).filter((item) => item.mode !== "write").length;
-						const working = Boolean(live?.run);
-						const compacting = live?.compactions?.length ?? 0;
-						await active(generation, ctx);
-						if (command === "stop") {
-							if (!working && !queued && !compacting) return { text: "Nothing is running." };
-							const replies: string[] = [];
-							if (working || queued) {
-								// The web's Stop: queued inputs withdrawn first, then the run aborted.
-								const withdrawn = (await chat.stop(ctx)).restored.length;
-								replies.push(
-									withdrawn
-										? `Stopped; ${withdrawn} queued message${withdrawn === 1 ? "" : "s"} withdrawn.`
-										: "Stopped.",
-								);
+					const target = conversation ?? (await mainConversation(durable, context));
+					const chat = await awaitWithContext(call.get(Conversation, { conversation: target }), ctx);
+					// From Durable itself: the conversation's view may not have caught up with a compaction just started.
+					const live = await durable.snapshot(LiveDoc, target as ConversationId, context);
+					const inbox = await durable.snapshot(InboxDoc, target as ConversationId, context);
+					const queued = (inbox?.items ?? []).filter((item) => item.mode !== "write").length;
+					const working = Boolean(live?.run);
+					const compacting = live?.compactions?.length ?? 0;
+					await active(generation, ctx);
+					if (command === "stop") {
+						if (!working && !queued && !compacting) return { text: "Nothing is running." };
+						const replies: string[] = [];
+						if (working || queued) {
+							// The web's Stop: queued inputs withdrawn first, then the run aborted.
+							const withdrawn = (await chat.stop(ctx)).restored.length;
+							replies.push(
+								withdrawn
+									? `Stopped; ${withdrawn} queued message${withdrawn === 1 ? "" : "s"} withdrawn.`
+									: "Stopped.",
+							);
+						}
+						// A compaction is a task of its own, which Stop leaves running: aborted as the web's Escape does.
+						let aborted = 0;
+						for (const { taskId } of live?.compactions ?? [])
+							if ((await durable.abortTask(taskId, context)) === "marked") {
+								await durable.waitForTask(taskId, context);
+								aborted++;
 							}
-							// A compaction is a task of its own, which Stop leaves running: aborted as the web's Escape does.
-							let aborted = 0;
-							for (const { taskId } of live?.compactions ?? [])
-								if ((await durable.abortTask(taskId, context)) === "marked") {
-									await durable.waitForTask(taskId, context);
-									aborted++;
-								}
-							if (aborted) replies.push("Stopped compaction.");
-							return { text: replies.join(" ") || "Nothing is running." };
-						}
-						if (command === "compact") {
-							await chat.compact({}, ctx);
-							return { text: "Compacting the context." };
-						}
-						const model = chat.model.value;
-						const tokens = chat.stats.value?.contextTokens;
-						// The cost sheet's data: each response of the active range with its cost.
-						const costs = await chat.costs(ctx);
-						const total = costs.reduce((sum, entry) => sum + entry.cost, 0);
-						const since = await lastInputTime(durable, target as ConversationId, context);
-						const lastTurn =
-							since === undefined
-								? undefined
-								: costs.filter((entry) => entry.timestamp >= since).reduce((sum, entry) => sum + entry.cost, 0);
-						const usage =
-							tokens === undefined
-								? "unknown"
-								: model?.contextWindow
-									? `${tokens.toLocaleString("en-US")} of ${model.contextWindow.toLocaleString("en-US")} tokens (${Math.round((tokens / model.contextWindow) * 100)}%)`
-									: `${tokens.toLocaleString("en-US")} tokens`;
-						return {
-							text: [
-								`Model: ${model ? `${model.name} (${model.provider}/${model.modelId})` : "none"}`,
-								`Working: ${working ? "yes" : "no"}`,
-								...(compacting ? ["Compacting: yes"] : []),
-								`Queued: ${queued}`,
-								`Context: ${usage}`,
-								`Cost: ${dollars(total)} so far${lastTurn === undefined ? "" : `, last turn ${dollars(lastTurn)}`}`,
-							].join("\n"),
-						};
-					}),
-				thread: ({ generation, name, before }, call) =>
-					admit(generation, call, async (ctx) => {
-						const conversation = await forkThread(
-							harness().durable,
-							name,
-							before,
-							generation,
-							durableContext(ctx),
-						);
-						return { conversation };
-					}),
-			},
+						if (aborted) replies.push("Stopped compaction.");
+						return { text: replies.join(" ") || "Nothing is running." };
+					}
+					if (command === "compact") {
+						await chat.compact({}, ctx);
+						return { text: "Compacting the context." };
+					}
+					const model = chat.model.value;
+					const tokens = chat.stats.value?.contextTokens;
+					// The cost sheet's data: each response of the active range with its cost.
+					const costs = await chat.costs(ctx);
+					const total = costs.reduce((sum, entry) => sum + entry.cost, 0);
+					const since = await lastInputTime(durable, target as ConversationId, context);
+					const lastTurn =
+						since === undefined
+							? undefined
+							: costs.filter((entry) => entry.timestamp >= since).reduce((sum, entry) => sum + entry.cost, 0);
+					const usage =
+						tokens === undefined
+							? "unknown"
+							: model?.contextWindow
+								? `${tokens.toLocaleString("en-US")} of ${model.contextWindow.toLocaleString("en-US")} tokens (${Math.round((tokens / model.contextWindow) * 100)}%)`
+								: `${tokens.toLocaleString("en-US")} tokens`;
+					return {
+						text: [
+							`Model: ${model ? `${model.name} (${model.provider}/${model.modelId})` : "none"}`,
+							`Working: ${working ? "yes" : "no"}`,
+							...(compacting ? ["Compacting: yes"] : []),
+							`Queued: ${queued}`,
+							`Context: ${usage}`,
+							`Cost: ${dollars(total)} so far${lastTurn === undefined ? "" : `, last turn ${dollars(lastTurn)}`}`,
+						].join("\n"),
+					};
+				}),
+			thread: ({ generation, name, before }, call) =>
+				admit(generation, call, async (ctx) => {
+					const conversation = await forkThread(harness().durable, name, before, generation, durableContext(ctx));
+					return { conversation };
+				}),
 		};
 	});
 });

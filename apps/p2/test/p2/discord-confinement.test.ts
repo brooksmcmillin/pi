@@ -7,7 +7,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { BACKGROUND_CONTEXT, defineFacet } from "@p2/app/v1";
 import { Client } from "discord.js";
-import { Chat } from "../../plugins/chat/contract.ts";
+import { CHAT_PARTICIPANT, Chat } from "../../plugins/chat/contract.ts";
 import { Bot } from "../../plugins/discord/bot.ts";
 import { Discord, DiscordIngress } from "../../plugins/discord/contract.ts";
 import discordServer from "../../plugins/discord/server.ts";
@@ -16,13 +16,13 @@ import { EnvManager } from "../../plugins/envs/manager.ts";
 import { AgentLocations } from "../../plugins/locations/contract.ts";
 import locationsServer from "../../plugins/locations/server.ts";
 import { ArchivedSessionChanges } from "../../plugins/sessions/contract.server.ts";
-import { Catalog, SessionArchived, SessionLocks, Sessions } from "../../plugins/sessions/contract.ts";
+import { Catalog, SESSIONS_OWNER, SessionArchived, SessionLocks, Sessions } from "../../plugins/sessions/contract.ts";
 import { SessionWorkers } from "../../src/hosts/session-workers.ts";
 import { Session, serveNative } from "../../src/runtime/chord.ts";
 import { ServerNatives } from "../../src/runtime/server.ts";
 import { WorkerBoundary } from "../../src/runtime/session-worker.ts";
 import { ConfinementProbe } from "./discord-confinement-contract.ts";
-import { holdIn, startFixture, until } from "./helpers.ts";
+import { holdWith, startFixture, until } from "./helpers.ts";
 
 const LOCK = { mcp: [], projectMcp: false, instructions: false, capabilities: [] };
 
@@ -120,8 +120,8 @@ test(
 		});
 		t.after(() => fixture.close());
 		const owner = fixture.as({ kind: "owner", access: "local", session: "confinement-owner" });
-		const sessions = await holdIn(owner, Sessions, {}, "owner");
-		const discord = await holdIn(owner, Discord, {}, "owner");
+		const sessions = await holdWith(owner, Sessions, {}, ...SESSIONS_OWNER);
+		const discord = await holdWith(owner, Discord, {});
 		const { id: bot } = await discord.addBot({ token: "offline-test-token" }, BACKGROUND_CONTEXT);
 		const link = (session: string, channel: string) => ({
 			session,
@@ -199,7 +199,7 @@ test(
 					}
 				}, BACKGROUND_CONTEXT);
 				await sessions.restore({ id: safe.id }, BACKGROUND_CONTEXT);
-				const chat = await holdIn(owner, Chat, { session: safe.id, conversation: 1 }, "participant");
+				const chat = await holdWith(owner, Chat, { session: safe.id, conversation: 1 }, ...CHAT_PARTICIPANT);
 				try {
 					await until(chat.view, (view) => view !== undefined && view !== null);
 					assert(!JSON.stringify(chat.view.value).includes("archive-blocked-input"));
@@ -325,7 +325,7 @@ test(
 
 		await t.test("pending input refuses linking without moving or locking", async () => {
 			const target = await sessions.create(options, BACKGROUND_CONTEXT);
-			const chat = await holdIn(owner, Chat, { session: target.id, conversation: 1 }, "participant");
+			const chat = await holdWith(owner, Chat, { session: target.id, conversation: 1 }, ...CHAT_PARTICIPANT);
 			await fixture.server.host.root(async (ctx) => {
 				const probe = await ctx.get(ConfinementProbe, { session: target.id });
 				await probe.armInput(ctx);
@@ -393,7 +393,12 @@ test(
 								/changing/,
 							);
 						}, BACKGROUND_CONTEXT);
-						const chat = await holdIn(owner, Chat, { session: target.id, conversation: 1 }, "participant");
+						const chat = await holdWith(
+							owner,
+							Chat,
+							{ session: target.id, conversation: 1 },
+							...CHAT_PARTICIPANT,
+						);
 						try {
 							await assert.rejects(
 								chat.send({ text: "hello", requestId: "frozen" }, BACKGROUND_CONTEXT),
@@ -530,7 +535,7 @@ test(
 				return (await probe.inspect({ conversation: 1 }, ctx)).generation;
 			}, BACKGROUND_CONTEXT);
 			const worker = fixture.as({ kind: "worker", session: queued.id, generation });
-			const locations = await holdIn(worker, AgentLocations, {}, "worker");
+			const locations = await holdWith(worker, AgentLocations, {});
 			const entered = Promise.withResolvers<void>();
 			const release = Promise.withResolvers<void>();
 			const relocate = SessionWorkers.prototype.relocate;

@@ -5,11 +5,17 @@ import { withTelemetry } from "@earendil-works/chord/context";
 import { InMemoryTelemetryContext } from "@earendil-works/pi-telemetry";
 import { BACKGROUND_CONTEXT, defineFacet } from "@p2/app/v1";
 import { ArchivedSessionChanges } from "../../plugins/sessions/contract.server.ts";
-import { Catalog, SessionArchived, SessionOperations, Sessions } from "../../plugins/sessions/contract.ts";
+import {
+	Catalog,
+	SESSIONS_OWNER,
+	SessionArchived,
+	SessionOperations,
+	Sessions,
+} from "../../plugins/sessions/contract.ts";
 import { SessionWorkers } from "../../src/hosts/session-workers.ts";
 import { ServerNatives } from "../../src/runtime/server.ts";
 import { WorkerBoundary } from "../../src/runtime/session-worker.ts";
-import { holdIn, poll, startFixture } from "./helpers.ts";
+import { holdWith, poll, startFixture } from "./helpers.ts";
 
 test("PR #9: archived publication waits for hooks and shutdown, and fences restore", { timeout: 60_000 }, async (t) => {
 	const entered = Promise.withResolvers<void>();
@@ -44,7 +50,7 @@ test("PR #9: archived publication waits for hooks and shutdown, and fences resto
 		releasePublication.resolve();
 		await fixture.close();
 	});
-	const sessions = await holdIn(fixture.browser(), Sessions, {}, "owner");
+	const sessions = await holdWith(fixture.browser(), Sessions, {}, ...SESSIONS_OWNER);
 	const row = await sessions.create({ cwd: fixture.workspace }, BACKGROUND_CONTEXT);
 	await fixture.server.host.root(async (ctx) => {
 		const boundary = await ctx.get(WorkerBoundary, { session: row.id });

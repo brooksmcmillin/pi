@@ -5,7 +5,7 @@ import {
 	awaitWithContext,
 	type Context,
 	type Ctx,
-	expectVariant,
+	expectGranted,
 	type FacetHost,
 	type SessionLock as Lock,
 	untilAborted,
@@ -32,7 +32,7 @@ export function serveLockMirror(host: FacetHost): void {
 		let chain: Promise<void> = Promise.resolve();
 		self.onLive(async (ctx: Ctx) => {
 			try {
-				const watch = await expectVariant(view, "worker").lock.watch(ctx);
+				const watch = await expectGranted(view, "lock").lock.watch(ctx);
 				chain = mirrorLock(harness().durable, watch.value, durableContext(ctx));
 				void chain.catch(report);
 				initialized.resolve();

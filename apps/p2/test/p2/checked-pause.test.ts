@@ -3,12 +3,12 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@p2/app/v1";
-import { Sessions } from "../../plugins/sessions/contract.ts";
+import { SESSIONS_OWNER, Sessions } from "../../plugins/sessions/contract.ts";
 import { SessionWorkers } from "../../src/hosts/session-workers.ts";
 import { Session } from "../../src/runtime/chord.ts";
 import { Hosts, ServerNatives } from "../../src/runtime/server.ts";
 import { WorkerBoundary } from "../../src/runtime/session-worker.ts";
-import { type Fixture, holdIn, startFixture, until } from "./helpers.ts";
+import { type Fixture, holdWith, startFixture, until } from "./helpers.ts";
 
 describe("required worker preparation", { timeout: 60_000 }, () => {
 	let fixture: Fixture;
@@ -21,7 +21,7 @@ describe("required worker preparation", { timeout: 60_000 }, () => {
 
 	it("refuses a cold session before mutation when its placement check refuses", async () => {
 		const owner = fixture.browser();
-		const sessions = await holdIn(owner, Sessions, {}, "owner");
+		const sessions = await holdWith(owner, Sessions, {}, ...SESSIONS_OWNER);
 		const session = await sessions.create({ cwd: fixture.workspace }, BACKGROUND_CONTEXT);
 		await fixture.server.host.root(async (ctx) => {
 			const workers = (await fixture.server.host.registry(ServerNatives, ctx)).value!.workers;
@@ -50,7 +50,7 @@ describe("required worker preparation", { timeout: 60_000 }, () => {
 
 	it("rejects inspection failure after the inspected worker exits, without mutation", async () => {
 		const owner = fixture.browser();
-		const sessions = await holdIn(owner, Sessions, {}, "owner");
+		const sessions = await holdWith(owner, Sessions, {}, ...SESSIONS_OWNER);
 		const session = await sessions.create({ cwd: fixture.workspace }, BACKGROUND_CONTEXT);
 		await fixture.server.host.root(async (ctx) => {
 			const workers = (await fixture.server.host.registry(ServerNatives, ctx)).value!.workers;
@@ -81,7 +81,7 @@ describe("required worker preparation", { timeout: 60_000 }, () => {
 	});
 
 	it("rejects a replacement generation between inspection and stop", async () => {
-		const sessions = await holdIn(fixture.browser(), Sessions, {}, "owner");
+		const sessions = await holdWith(fixture.browser(), Sessions, {}, ...SESSIONS_OWNER);
 		const session = await sessions.create({ cwd: fixture.workspace }, BACKGROUND_CONTEXT);
 		await fixture.server.host.root(async (ctx) => {
 			const workers = (await fixture.server.host.registry(ServerNatives, ctx)).value!.workers;
@@ -116,7 +116,7 @@ describe("required worker preparation", { timeout: 60_000 }, () => {
 	});
 
 	it("excludes a direct Chord retry during publication, then restarts normally", async () => {
-		const sessions = await holdIn(fixture.browser(), Sessions, {}, "owner");
+		const sessions = await holdWith(fixture.browser(), Sessions, {}, ...SESSIONS_OWNER);
 		const session = await sessions.create({ cwd: fixture.workspace }, BACKGROUND_CONTEXT);
 		await fixture.server.host.root(async (ctx) => {
 			const workers = (await fixture.server.host.registry(ServerNatives, ctx)).value!.workers;
@@ -149,7 +149,7 @@ describe("required worker preparation", { timeout: 60_000 }, () => {
 
 	for (const failure of [false, true]) {
 		it(`cleans up after publication ${failure ? "fails" : "finishes"} despite caller cancellation`, async () => {
-			const sessions = await holdIn(fixture.browser(), Sessions, {}, "owner");
+			const sessions = await holdWith(fixture.browser(), Sessions, {}, ...SESSIONS_OWNER);
 			const session = await sessions.create({ cwd: fixture.workspace }, BACKGROUND_CONTEXT);
 			await fixture.server.host.root(async (ctx) => {
 				const workers = (await fixture.server.host.registry(ServerNatives, ctx)).value!.workers;
