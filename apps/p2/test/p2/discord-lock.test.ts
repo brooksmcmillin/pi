@@ -34,7 +34,7 @@ import { StatusReport } from "../../plugins/status/contract.ts";
 import { durableContext } from "../../src/runtime/durable.ts";
 import { SERVER } from "../../src/runtime/principals.ts";
 import { guardTool, type P2Tool } from "../../src/runtime/tool-access.ts";
-import { holdIn, memoryLinkPair, poll, testHost, workerFacet } from "./helpers.ts";
+import { holdWith, memoryLinkPair, poll, testHost, workerFacet } from "./helpers.ts";
 
 const RESTRICTED: Lock = { mcp: [], projectMcp: false, instructions: false, capabilities: [] };
 const PERMISSIVE: Lock = { ...RESTRICTED, capabilities: ["ports"] };
@@ -126,7 +126,7 @@ async function fixture(
 		],
 	});
 	cleanup.push(() => worker.close());
-	const ingress = await holdIn(worker.client(SERVER), DiscordIngress, { session: "s1" }, "server");
+	const ingress = await holdWith(worker.client(SERVER), DiscordIngress, { session: "s1" });
 	const mirrored = async () => (await durable.snapshot(SessionLockDoc, context))?.lock ?? null;
 	return {
 		durable,

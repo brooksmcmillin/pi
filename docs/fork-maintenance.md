@@ -6,21 +6,28 @@ Use this map to preserve fork behavior when importing upstream releases, without
 
 | Item | Pinned revision |
 | --- | --- |
-| Incorporated upstream release | `v1.6.0` — `faac585884ae2c013a6b1400f3e9e77f10b34bac` |
-| Fork snapshot | `a19f56333e1f6f6e327991a6a693b9a07b32449a` — merge of PR #17 |
-| Comparison | Direct upstream-to-fork tree diff, not the release PR's three-dot diff |
+| Incoming upstream release | `v1.7.0` — commit `fb0fe823539f6d04850f6e34748c01f01f212e1f` |
+| Candidate snapshot | **Tree** `965742b57cb21c743588a1db73fe15a510477317`, retaining pre-refresh documentation and including the Rust import-formatting fix; not a commit |
+| Merge inputs | HEAD `9f6b97ca9db49c97e844da23712b5f85fcdf9ac0`; MERGE_HEAD is the upstream commit above |
+| Historical baseline | `v1.6.0` / `faac585884ae2c013a6b1400f3e9e77f10b34bac` to fork commit `a19f56333e1f6f6e327991a6a693b9a07b32449a` (PR #17) |
+| Comparison | Direct upstream-to-candidate tree diff, not the release PR's three-dot diff |
 
-The [complete path inventory](fork-patch-inventory.md) accounts for **161 paths**, **9,398 additions**, and **787 deletions**: 49 runtime files, 68 test files, 10 fixtures, 17 documentation files, and 17 build/configuration files. There are 60 CLI/agent paths, **69 p2 paths**, and 32 other paths. Shared files appear once with multiple feature IDs; counts are not estimates of complexity or test coverage.
+The [complete path inventory](fork-patch-inventory.md) accounts for **176 paths**, **16,022 additions**, and **1,363 deletions**: 54 runtime files, 74 test files, 10 fixtures, 21 documentation files, and 17 build/configuration files. There are 74 CLI/agent paths, **70 p2 paths**, and 32 other paths. Shared files appear once with multiple feature IDs; counts are not estimates of complexity or test coverage.
+
+The historical baseline had 161 paths, 9,398 additions and 787 deletions (49 runtime, 68 test, 10 fixture, 17 docs, 17 build/config; 60 CLI/agent, 69 p2, 32 other). Since that fork commit, HEAD added the maintenance map (PR #18) and staged Git package updates (PR #15). The latter is a maintained fork feature, not an upstream v1.7 addition. Relative to the historical path set, 17 paths enter and two Chord runtime paths leave; the companion inventory reconciles them explicitly.
 
 ```sh
-# From the repository root; these two commits are the inventory's source of truth.
-UPSTREAM=faac585884ae2c013a6b1400f3e9e77f10b34bac
-FORK=a19f56333e1f6f6e327991a6a693b9a07b32449a
-git merge-base --is-ancestor "$UPSTREAM" "$FORK"
-git diff --no-renames --name-status "$UPSTREAM" "$FORK"
-git diff --numstat "$UPSTREAM" "$FORK"
-git log --no-merges --oneline "$UPSTREAM..$FORK"
+# The candidate is an immutable pre-doc tree, not a commit with ancestry.
+UPSTREAM=fb0fe823539f6d04850f6e34748c01f01f212e1f
+CANDIDATE_TREE=965742b57cb21c743588a1db73fe15a510477317
+test "$(git cat-file -t "$CANDIDATE_TREE")" = tree
+git diff --no-renames --name-status "$UPSTREAM" "$CANDIDATE_TREE"
+git diff --no-renames --numstat "$UPSTREAM" "$CANDIDATE_TREE"
+# Historical committed comparison only:
+git merge-base --is-ancestor faac585884ae2c013a6b1400f3e9e77f10b34bac a19f56333e1f6f6e327991a6a693b9a07b32449a
 ```
+
+The snapshot was reconstructed from tree `529f9e7cbf5d7490af4962f523fadd7305c1c13a` by replacing only `packages/env/daemon/src/process.rs` with its import-wrapped blob; all other entries, including pre-refresh docs, are unchanged. No candidate commit or ancestry is asserted while the merge is uncommitted. Both maintenance documents are inventoried at their pre-refresh contents; this refresh alone is excluded from the frozen snapshot, avoiding a self-referential tree hash. A future committed inventory must explicitly select a new snapshot rather than silently reusing these counts for the final index.
 
 Evidence level: diff inventory and existing test/contract mapping, **not a fresh full-file security audit or test run**. No conclusion here supersedes the incomplete PR #17 audit or its accepted unresolved defects. The historical p2 browser batch had an unresolved archive/ResizeObserver failure; a smaller passing selection must not erase it. Test presence is not proof that assertions are sufficient or that a test runs on every platform.
 
@@ -42,15 +49,16 @@ Paths below are repository-relative; the companion inventory lists every support
 | OWNER | Agent/session/runtime own atomic admission, human intervention, lifecycle generations, queued handoff and cache-maintenance separation. `guardedOwner` is a host-attested, default-disabled SDK/extension capability. | Owner matrix and entrypoint tests below, spanning `packages/agent` and `packages/coding-agent`. | Keep core mechanism; keep consent, workflow policy and writer claims in consumers. An extension `isIdle()` check is not an atomic replacement. No upstream replacement established. |
 | SEARCH | `managed-search-process.ts` and built-in `grep`/`find` join independent process acknowledgements; uncertainty retains ownership even after tool completion. `.husky/pre-commit` adds the live settlement test for selected paths. | Four managed-search test files plus OWNER tests; readiness fixture. | Keep coupled to OWNER. Leaf rg/fd only: not a shell sandbox or arbitrary descendant containment. Do not merge this with pi-env process-tree cleanup merely because both stop processes. |
 | STATUS | `program-status-reporter.ts`, interactive binding and extension context: keyed background work defers terminal `done`; prompts and errors remain visible; stale owners cannot keep status alive. | Reporter, runner, startup/rebind regressions. | Small general extension API is an upstream candidate. Terminal reporting stays in core; extensions own their work keys and delivery failures. |
-| DOCS | Default system-prompt documentation selection, owner API navigation, and verified source-read reuse in `AGENTS.md`. | Prompt construction/provider transcript tests; documentation-selection benchmark. | Keep distinct from product behavior. Benchmark is a bounded selection-size comparison, not proof that models obey the instruction. Moving the default policy to a personal extension would change its scope and needs a decision. |
-| MODELS | AI test fixtures preserve Fireworks unsigned/budget thinking and Together mapping despite catalog churn; provider test rejects undefined models. No AI runtime/catalog-definition patch in this snapshot. | Four AI test files below. | Good upstream contribution candidates. Retain semantic assertions; retire only when equivalent upstream tests exist. |
+| DOCS | Default system-prompt documentation selection, owner API navigation, maintenance inventory, and verified source-read reuse in `AGENTS.md`. | Prompt construction/provider transcript tests; documentation-selection benchmark. | Keep distinct from product behavior. Benchmark is a bounded selection-size comparison, not proof that models obey the instruction. Moving the default policy to a personal extension would change its scope and needs a decision. |
+| MODELS | AI test fixtures preserve Fireworks unsigned/budget thinking and synthetic Together source mapping to the universal thinking toggle despite catalog churn; provider test rejects undefined models. No AI runtime/catalog-definition patch in this snapshot. | Four AI test files below. | Good upstream contribution candidates. Retain semantic assertions; retire only when equivalent upstream tests exist. |
 | ENV | Rust `process` output collection and Unix/Windows pipe readers drain buffered output after child exit instead of mistaking delayed delivery for idle pipes. | Two inline Rust regressions plus existing `packages/env/test/process.test.ts`. | Shared-library correctness candidate for upstream. Native platform coverage is distinct from TypeScript build success. |
-| CHORD | Surface client ignores the unbuilt empty-base snapshot on reconnect; file-order/watcher/browser fixture stabilization and a two-worker test limit. | Surface client, file summary, plugin/watcher and stylesheet tests. | Small reconnect fix is an upstream candidate. Test stabilization is not a new product feature; retain deterministic assertions and actual browser coverage. |
-| DISCORD | p2 server owns link generations and revocation; worker owns lock-mirror admission; sessions own checked pause, archive/restore exclusion and worker-generation movement fences. Uploads reuse session-files cleanup. | Relay, state migration, server, lock, confinement, checked-pause and archive tests. | Existing p2 security maintenance, not a coding-agent extension candidate. Keep implementation and tests together pending an explicit support decision. |
+| CHORD | Retained empty-base reconnect regression; file-order/watcher/browser fixture stabilization and a two-worker test limit. Both former surface runtime patches now match v1.7.0 exactly. | Surface client, file summary, plugin/watcher and stylesheet tests. | The empty-base safety guard is now upstream; keep its fork regression. Test stabilization is not a new product feature; retain deterministic assertions and actual browser coverage. |
+| DISCORD | p2 server owns link generations and revocation; worker owns lock-mirror admission; sessions own checked pause, archive/restore exclusion and worker-generation movement fences. Uploads reuse session-files cleanup. Fork contracts/providers and callers now use grantable members, `holdWith` and `expectGranted`, retaining generation checks. DiscordConfinement is v2 and DiscordIngress v3 (distinct from upstream ingress v2); sessions registry v1 remains supported. | Relay, state migration, server, lock, confinement, checked-pause and archive tests. | Existing p2 security maintenance, not a coding-agent extension candidate. Keep implementation and tests together pending an explicit support decision. |
 | AUTH | p2 local owners are keyed/revoked per session; logout covers already-issued cookie renewals and live capabilities without revoking other sessions. | `devices.test.ts`; principal-shape fixture updates across affected p2 tests. | Security fix suitable for upstream. Do not revert to a shared local principal to shrink the diff. |
 | RUNTIME | p2 terminal attach/close joins; aborted upload cancellation; delayed voice-switch readiness; preference-watcher startup reconciliation; WebSocket protocol-close preservation. | Per-mechanism tests below; socket test is unchanged upstream coverage. | Separate, small correctness fixes are upstream candidates. None is made safe by omitting p2 tests. |
 | HARNESS | p2 POSIX watchdog/phase evidence, Chrome startup and request timeouts, fixture cleanup, authenticated dev probes and UI expectation/readiness repairs. | Watchdog/browser harness regressions plus the affected callers. | Keep until equivalent upstream fixtures land. Browser harness changes affect more tests than their own unit test. |
 | FIXTURES | Coding-agent shell-timeout metadata uses controlled events; tool rendering uses sufficient width for absolute paths. | Existing regression files below. | Test-only portability changes; not a reason to alter production behavior. |
+| PACKAGES | Package manager prepares Git revisions beside the active checkout and switches selection without moving checkouts; resource discovery, extension loading, filters/config UI and project trust follow that selection. | Git-update, package-manager, resource-loader and trust tests below. | Preserve failure rollback, stable install-script paths and retained checkouts for running sessions. Invalid pointers suppress affected configured resources, not unrelated ones. Keep `.pi/git` within project trust. Supports ordinary managed clones, not arbitrary external Git layouts. |
 | COSMETIC | One trailing blank line removed from `apps/p3/docs/archive/base-inventory/base-inventory-sol.md`. | Diff inspection only. | Low-value noise; candidate to restore to upstream in a separately authorized cleanup. No functionality removed here. |
 
 ## Runnable validation map
@@ -111,7 +119,7 @@ From `packages/coding-agent`, choose the affected complete rows using `node ../.
 | DOCS | `test/system-prompt.test.ts`, `test/system-prompt-updates.test.ts`, `test/suite/agent-session-boundaries.test.ts`, `test/suite/agent-session-compaction.test.ts` | Default/custom prompt behavior, transcript/provider propagation, threshold fixture independent of default prompt length. |
 | FIXTURES | `test/suite/regressions/11613-bash-timeout-after-shell-exit.test.ts`, `test/tool-execution-component.test.ts` | Post-exit timeout metadata, rendered compact/expanded resources. The timeout regression is Unix-only. |
 
-From root, `node packages/coding-agent/scripts/benchmark-doc-loading.mjs` checks its selected headings and safety markers. It estimates tokens from characters; it is not a model evaluation. Terminal OSC behavior and installed extension integration still need an isolated interactive smoke when affected; follow `.pi/skills/interactive-testing.md` rather than using a personal live session.
+From root, `node packages/coding-agent/scripts/benchmark-doc-loading.mjs` checks its selected headings and safety markers. It estimates tokens from characters; it is not a model evaluation. When upstream resume reporting or interactive dispatch changes, also select the unchanged `test/program-resume-reporter.test.ts`, `test/format-resume-command.test.ts` and `test/interactive-mode-status.test.ts` from `packages/coding-agent`. Preserve the fork's single status update before the UI-readiness gate alongside upstream resume reporting. Terminal OSC behavior and installed extension integration still need an isolated interactive smoke when affected; follow `.pi/skills/interactive-testing.md` rather than using a personal live session.
 
 ### BUILD and MODELS
 
@@ -120,7 +128,7 @@ From root, `node packages/coding-agent/scripts/benchmark-doc-loading.mjs` checks
 node --test scripts/update-model-catalog-pin.test.mjs
 npm run check:install-lock:coding-agent
 # The checker selects the newest local release tag; it has no --base option.
-test "$(git tag --list 'v*.*.*' --sort=-v:refname | head -n 1)" = v1.6.0
+test "$(git tag --list 'v*.*.*' --sort=-v:refname | head -n 1)" = v1.7.0
 npm run check:released-changelogs
 
 # From packages/ai
@@ -129,9 +137,21 @@ node ../../node_modules/vitest/dist/cli.js --run \
   test/fireworks-model-generation.test.ts test/providers.test.ts test/together-models.test.ts
 ```
 
-Use the **new matching upstream tag** instead of `v1.6.0` on the next sync. If newer local tags make this assertion fail, use an isolated validation clone with the intended tag rather than deleting shared tags or running against an unintended baseline. These AI selections use synthetic data or payload interception, not paid provider probes. Retain nonempty Fireworks coverage, the synthetic toggle-only thinking-budget assertion, and Together source-mapping assertions.
+Use the **new matching upstream tag** instead of `v1.7.0` on the next sync. If newer local tags make this assertion fail, use an isolated validation clone with the intended tag rather than deleting shared tags or running against an unintended baseline. These AI selections use synthetic data or payload interception, not paid provider probes. Retain nonempty Fireworks coverage, the synthetic toggle-only thinking-budget assertion, and Together source-mapping assertions. The v1.7 adaptation deliberately follows upstream removal of obsolete GPT-OSS/DeepSeek effort overrides: synthetic source effort data must map to `supportsReasoningEffort: false`, Together format and the universal toggle, not restore those overrides. Kimi registration and current-model coverage remain; the fixture uses the new Radius catalog shape.
 
 For automation changes inspect every changed workflow's triggers, permissions, secrets, publishing and branch writes, including workflows newly added upstream. Existing guards in Nix, previews, model publishing, p2-cloud and p2-mac are not evidence that all future workflows are safe. The script tests check immutable pinned hydration and hash rejection, not GitHub event evaluation. Packaging checks do not authorize publication.
+
+### PACKAGES: staged Git package updates
+
+From `packages/coding-agent`:
+
+```sh
+node ../../node_modules/vitest/dist/cli.js --run \
+  test/git-update.test.ts test/package-manager.test.ts test/resource-loader.test.ts \
+  test/project-trust-saved-decision.test.ts test/trust-manager.test.ts
+```
+
+These complete files cover preparation/publication failure retaining the old selection, concurrent checkout locks, recovery, configured and temporary packages, trust-prompt selection pinning, invalid-pointer exclusion, resource aliases and persistent filters. They use disposable local Git repositories; Git and npm must be available for their local install-script fixtures. Filesystem case/symlink capabilities can skip cases; record them rather than claiming universal platform coverage. Expand to unchanged extension, prompt, skill and config-selector consumers when selection/discovery changes. These tests are mapped, not newly certified by this documentation refresh; no external package installation or security audit is implied.
 
 ### ENV and CHORD
 
@@ -148,7 +168,7 @@ node ../../node_modules/vitest/dist/cli.js --run \
   test/node/web/styles.test.ts
 ```
 
-ENV's Vitest setup builds the daemon unless `PI_ENV_DAEMON` overrides it: unset that override or prove it names the candidate binary. The pipe-idle Rust test is Unix-only; a Windows run must exercise its own changed overlapped-I/O path. CHORD's stylesheet suite uses `CHROMIUM_BIN` or `chromium-docker` on PATH and skips if neither is available; record actual test/skip counts and retain its configured two-worker limit. Read Chord's required design/spec documents before implementation or architectural review; this inventory is not such a review.
+The v1.7 ENV integration preserves reader draining while using upstream `Registered` ownership for kill/forget; process-token lifetime and pipe-drain completion are separate invariants. ENV's Vitest setup builds the daemon unless `PI_ENV_DAEMON` overrides it: unset that override or prove it names the candidate binary. The pipe-idle Rust test is Unix-only; a Windows run must exercise its own changed overlapped-I/O path. CHORD's stylesheet suite uses `CHROMIUM_BIN` or `chromium-docker` on PATH and skips if neither is available; record actual test/skip counts and retain its configured two-worker limit. Read Chord's required design/spec documents before implementation or architectural review; this inventory is not such a review.
 
 ### Existing p2 changes
 
@@ -159,10 +179,10 @@ node --import ./src/source.ts --test --test-concurrency=1 \
   test/p2/discord.test.ts test/p2/discord-state.test.ts \
   test/p2/discord-server.test.ts test/p2/discord-lock.test.ts \
   test/p2/discord-confinement.test.ts test/p2/checked-pause.test.ts \
-  test/p2/archived-session-changes.test.ts
+  test/p2/archived-session-changes.test.ts test/p2/search.test.ts test/p2/contract-versions.test.ts
 ```
 
-The DISCORD set maps to: generations cannot survive unlink/relink; migration grants no new authority; unlink cleanup precedes unlocking; archived cleanup excludes restore; lock synchronization fails closed; cold/nested/archived placements are checked; stale queued worker moves cannot escape confinement. These are local fixtures, not a live Discord deployment certification. Read `apps/p2/docs/plugin-practices.md` before changing their contracts or implementations.
+The DISCORD set maps to: generations cannot survive unlink/relink; migration grants no new authority; unlink cleanup precedes unlocking; archived cleanup excludes restore; lock synchronization fails closed; cold/nested/archived placements are checked; stale queued worker moves cannot escape confinement. Search exercises the generation-bearing ingress caller; the unchanged contract-version test is an impact selection, not a fork-only path. These are local fixtures, not a live Discord deployment certification. Read `apps/p2/docs/plugin-practices.md` before changing their contracts or implementations.
 
 Use the same runner with the following additional selections when affected:
 
@@ -192,15 +212,15 @@ The local installer and package-artifact scripts are **unchanged upstream code**
 
 ## Reducing the next update's work
 
-1. **First upstream candidates:** bounded correctness fixes (surface reconnect, pipe draining, model test fixtures, watcher/terminal cleanup) and the small background-work API. Verify upstream's current implementation before proposing or retiring anything; no newer-upstream equivalence is claimed here.
+1. **First upstream candidates:** bounded correctness fixes (pipe draining, model test fixtures, watcher/terminal cleanup) and the small background-work API. Verify upstream's current implementation before proposing or retiring anything; the two Chord surface runtime files are the specifically verified v1.7 equivalence, not a blanket claim for other mechanisms.
 2. **Keep the OWNER/SEARCH boundary explicit:** it spans provider dispatch, human input, session replacement and subprocess lifetime. Moving policy into extensions is useful; replacing atomic core admission with extension polling is not equivalent. Reuse the existing matrix rather than expanding every update into a whole-monorepo audit.
-3. **Resolve p2 support deliberately:** its 69 changed paths include security fixes and their fixtures. Either maintain that lane when impacted or separately decide its future. Do not delete it, disable tests, or call it unsupported based on CLI-only usage alone.
+3. **Resolve p2 support deliberately:** its 70 changed paths include security fixes and their fixtures. Either maintain that lane when impacted or separately decide its future. Do not delete it, disable tests, or call it unsupported based on CLI-only usage alone.
 4. **Trim noise separately:** the p3 blank line is a low-risk cleanup candidate. Consolidate documentation where it duplicates existing contracts, not tests that establish distinct failure boundaries.
 5. **Keep receipts out of this map:** each update records exact head, selected tests, runtime/browser/daemon identities, outcomes, skips and outstanding failures in its task/PR evidence. This document remains the durable selection guide, not a growing execution log.
 
 ### Refresh on every upstream sync
 
-- Pin the new upstream tag's commit and candidate commit; verify ancestry. Keep the previous pair for explaining what changed.
+- Pin the new upstream tag's commit and candidate identity. For a committed candidate verify ancestry; for an uncommitted candidate freeze and label a tree object, record merge inputs and do not assert ancestry. Explicitly state the documentation snapshot boundary. Keep the previous pair for explaining what changed.
 - Recompute the **direct tree diff** and account for every changed path, including tests, workflows and lockfiles. Do not equate the previous-main-to-candidate release diff with fork maintenance.
 - For each group inspect upstream changes to its owners **and unchanged callers**; select the relevant tests above. A changed shared fixture, dependency, public contract or lifecycle entrypoint expands the selection beyond filenames.
 - For a proposed retirement, demonstrate equivalent upstream behavior with the retained regression before removing the patch; get approval for intentional functionality changes.

@@ -11,9 +11,9 @@ import { after, before, describe, it } from "node:test";
 import type { UserMessage } from "@earendil-works/pi-ai";
 import type { ConversationView } from "@earendil-works/pi-durable";
 import { BACKGROUND_CONTEXT, withAbortSignal } from "@p2/app/v1";
-import { Chat, ChatCosts } from "../../plugins/chat/contract.ts";
+import { CHAT_PARTICIPANT, Chat, ChatCosts } from "../../plugins/chat/contract.ts";
 import type { RelayBinding as Binding } from "../../plugins/discord/contract.ts";
-import { DISCORD_BATCH, Discord, DiscordIngress, DiscordV2 } from "../../plugins/discord/contract.ts";
+import { DISCORD_BATCH, Discord, DiscordIngress } from "../../plugins/discord/contract.ts";
 import {
 	batchOf,
 	chunkText,
@@ -26,11 +26,11 @@ import {
 	type SessionPort,
 	type TurnState,
 } from "../../plugins/discord/relay.ts";
-import { Sessions } from "../../plugins/sessions/contract.ts";
+import { SESSIONS_OWNER, Sessions } from "../../plugins/sessions/contract.ts";
 import { WorkerControl } from "../../plugins/status/contract.ts";
 import { Subagents } from "../../plugins/subagents/contract.ts";
-import type { Held } from "../../src/runtime/chord.ts";
-import { type Fixture, holdIn, poll, startFixture, until } from "./helpers.ts";
+import type { Ref } from "../../src/runtime/chord.ts";
+import { type Fixture, holdWith, poll, startFixture, until } from "./helpers.ts";
 
 const BOT = "999";
 
@@ -1025,7 +1025,7 @@ function sections(view: ConversationView | null | undefined): Record<string, str
 	const result: Record<string, string> = {};
 	for (const entry of view?.entries ?? [])
 		for (const message of entry.model ?? []) {
-			if (message.role !== "system" || !("sections" in message)) continue;
+			if (message.role !== "system") continue;
 			for (const [key, value] of Object.entries(
 				(message as { sections?: Record<string, string | null> }).sections ?? {},
 			))
@@ -1036,7 +1036,7 @@ function sections(view: ConversationView | null | undefined): Record<string, str
 }
 
 /** The turn of `submissionId` once it is no longer pending. */
-async function ended(ingress: Held<typeof DiscordIngress>, submissionId: number): Promise<TurnState> {
+async function ended(ingress: Ref<typeof DiscordIngress>, submissionId: number): Promise<TurnState> {
 	let turn: TurnState = { state: "pending" };
 	await poll(async () => {
 		turn = await ingress.turn({ submissionId }, BACKGROUND_CONTEXT);
@@ -1078,7 +1078,7 @@ it("reuse:discord-upload-chunk-writer: final-byte overruns are dropped, bounded 
 	const fixture = await startFixture();
 	t.after(() => fixture.close());
 	const owner = fixture.browser();
-	const sessions = await holdIn(owner, Sessions, {}, "owner");
+	const sessions = await holdWith(owner, Sessions, {}, ...SESSIONS_OWNER);
 	const session = (await sessions.create({ cwd: fixture.workspace }, BACKGROUND_CONTEXT)).id;
 	const ingress = fixture.server.host.hold(DiscordIngress, { session }, BACKGROUND_CONTEXT);
 	const uploads = join(fixture.dataDir, "uploads", session);
@@ -1155,10 +1155,10 @@ it("security:discord-unlink-leaves-relay-authorized: unlink cancels a worker dow
 	const fixture = await startFixture();
 	t.after(() => fixture.close());
 	const owner = fixture.browser();
-	const sessions = await holdIn(owner, Sessions, {}, "owner");
+	const sessions = await holdWith(owner, Sessions, {}, ...SESSIONS_OWNER);
 	const session = (await sessions.create({ cwd: fixture.workspace }, BACKGROUND_CONTEXT)).id;
 	const ingress = fixture.server.host.hold(DiscordIngress, { session }, BACKGROUND_CONTEXT);
-	const chat = await holdIn(owner, Chat, { session, conversation: 1 }, "participant");
+	const chat = await holdWith(owner, Chat, { session, conversation: 1 }, ...CHAT_PARTICIPANT);
 	const sending = ingress.deliver(
 		{
 			generation: 1,
@@ -1200,7 +1200,7 @@ it("security:discord-unlink-leaves-relay-authorized: unlink preserves already-su
 	const fixture = await startFixture();
 	t.after(() => fixture.close());
 	const owner = fixture.browser();
-	const sessions = await holdIn(owner, Sessions, {}, "owner");
+	const sessions = await holdWith(owner, Sessions, {}, ...SESSIONS_OWNER);
 	const session = (await sessions.create({ cwd: fixture.workspace }, BACKGROUND_CONTEXT)).id;
 	const ingress = fixture.server.host.hold(DiscordIngress, { session }, BACKGROUND_CONTEXT);
 	const submitted = await ingress.deliver(
@@ -1225,7 +1225,7 @@ it("security:discord-unlink-leaves-relay-authorized: revoked grants stay revoked
 	const fixture = await startFixture();
 	t.after(() => fixture.close());
 	const owner = fixture.browser();
-	const sessions = await holdIn(owner, Sessions, {}, "owner");
+	const sessions = await holdWith(owner, Sessions, {}, ...SESSIONS_OWNER);
 	const session = (await sessions.create({ cwd: fixture.workspace }, BACKGROUND_CONTEXT)).id;
 	const ingress = fixture.server.host.hold(DiscordIngress, { session }, BACKGROUND_CONTEXT);
 	const input = (generation: number, requestId: string) => ({
@@ -1238,12 +1238,12 @@ it("security:discord-unlink-leaves-relay-authorized: revoked grants stay revoked
 	});
 	await ended(ingress, (await ingress.deliver(input(1, "first-link"), BACKGROUND_CONTEXT)).submissionId);
 	await ingress.unlinked({ generation: 1 }, BACKGROUND_CONTEXT);
-	const worker = await holdIn(owner, WorkerControl, { session }, "owner");
+	const worker = await holdWith(owner, WorkerControl, { session });
 	await worker.restart(BACKGROUND_CONTEXT);
 	await assert.rejects(ingress.deliver(input(1, "old-after-restart"), BACKGROUND_CONTEXT), /revoked/);
 	await ended(ingress, (await ingress.deliver(input(2, "replacement-link"), BACKGROUND_CONTEXT)).submissionId);
 	await ingress.unlinked({ generation: 1 }, BACKGROUND_CONTEXT);
-	const chat = await holdIn(owner, Chat, { session, conversation: 1 }, "participant");
+	const chat = await holdWith(owner, Chat, { session, conversation: 1 }, ...CHAT_PARTICIPANT);
 	await chat.send({ text: "owner during replacement", requestId: "owner-replacement" }, BACKGROUND_CONTEXT);
 	const view = await until(chat.view, (value) => texts(value).includes("Echo: owner during replacement"));
 	assert.match(
@@ -1270,7 +1270,7 @@ describe("discord ingress (fake provider)", () => {
 		await new Promise<void>((resolve) => cdn.listen(0, "127.0.0.1", resolve));
 		cdnUrl = `http://127.0.0.1:${(cdn.address() as AddressInfo).port}`;
 		fixture = await startFixture();
-		const sessions = await holdIn(fixture.browser(), Sessions, {}, "owner");
+		const sessions = await holdWith(fixture.browser(), Sessions, {}, ...SESSIONS_OWNER);
 		session = (await sessions.create({ cwd: fixture.workspace, title: "Discord" }, BACKGROUND_CONTEXT)).id;
 	});
 	after(async () => {
@@ -1294,7 +1294,7 @@ describe("discord ingress (fake provider)", () => {
 		assert.equal((await ingress.deliver(input, BACKGROUND_CONTEXT)).submissionId, delivered.submissionId);
 		const turn = await ended(ingress, delivered.submissionId);
 		assert(turn.state === "answered" && turn.text.startsWith("Echo:"), JSON.stringify(turn));
-		const chat = await holdIn(fixture.browser(), Chat, { session, conversation: 1 }, "participant");
+		const chat = await holdWith(fixture.browser(), Chat, { session, conversation: 1 }, ...CHAT_PARTICIPANT);
 		const view = await until(chat.view, (value) =>
 			(value?.entries ?? []).some((entry) => entry.kind === DISCORD_BATCH),
 		);
@@ -1393,16 +1393,14 @@ describe("discord ingress (fake provider)", () => {
 		assert.deepEqual(state.pending, {});
 	});
 
-	it("the owner's Discord view: updateLink needs a linked session; pages of version 2 still bind", async () => {
+	it("the owner's Discord view: updateLink needs a linked session", async () => {
 		const owner = fixture.browser();
-		const discord = await holdIn(owner, Discord, {}, "owner");
+		const discord = await holdWith(owner, Discord, {});
 		const lock = { mcp: [], projectMcp: false, instructions: false, capabilities: [] };
 		await assert.rejects(
 			discord.updateLink({ session, wake: { anyone: true, users: [], roles: [] }, lock }, BACKGROUND_CONTEXT),
 			/not linked/,
 		);
-		const old = await holdIn(owner, DiscordV2, {}, "owner");
-		assert.deepEqual(await until(old.bindings, (value) => Array.isArray(value)), []);
 	});
 
 	it("tells a linked session's agents where their answer goes; unlinking takes it back", async () => {
@@ -1418,7 +1416,7 @@ describe("discord ingress (fake provider)", () => {
 		});
 		await ended(ingress, (await ingress.deliver(input("discord:1000"), BACKGROUND_CONTEXT)).submissionId);
 		const owner = fixture.browser();
-		const main = await holdIn(owner, Chat, { session, conversation: 1 }, "participant");
+		const main = await holdWith(owner, Chat, { session, conversation: 1 }, ...CHAT_PARTICIPANT);
 		const said = sections(await until(main.view, (view) => Boolean(sections(view).discord))).discord ?? "";
 		assert.match(said, /^<discord>\nYour input comes from the Discord channel #general \(Guild\)/);
 		assert.match(said, /your final answer of each turn is posted there as the reply/);
@@ -1434,7 +1432,7 @@ describe("discord ingress (fake provider)", () => {
 			ingress,
 			(await ingress.deliver(input("discord:1001", conversation, "Release"), BACKGROUND_CONTEXT)).submissionId,
 		);
-		const sub = await holdIn(owner, Chat, { session, conversation }, "participant");
+		const sub = await holdWith(owner, Chat, { session, conversation }, ...CHAT_PARTICIPANT);
 		const inThread = await until(sub.view, (view) => /the thread "Release"/.test(sections(view).discord ?? ""));
 		assert.match(
 			sections(inThread).discord ?? "",
@@ -1553,7 +1551,7 @@ describe("discord ingress (fake provider)", () => {
 			BACKGROUND_CONTEXT,
 		);
 		await ended(ingress, turn.submissionId);
-		const sheet = await holdIn(fixture.browser(), ChatCosts, { session, conversation: 1 }, "viewer");
+		const sheet = await holdWith(fixture.browser(), ChatCosts, { session, conversation: 1 });
 		const costs = await sheet.costs(BACKGROUND_CONTEXT);
 		assert(costs.length > 0);
 		const total = costs.reduce((sum, entry) => sum + entry.cost, 0);
@@ -1569,11 +1567,11 @@ describe("discord ingress (fake provider)", () => {
 			BACKGROUND_CONTEXT,
 		);
 		assert.notEqual(conversation, 1);
-		const children = await holdIn(fixture.browser(), Subagents, {}, "reader");
+		const children = await holdWith(fixture.browser(), Subagents, {}, "children");
 		await until(children.children, (value) =>
 			(value?.[session] ?? []).some((child) => child.name === "discord-release-plan"),
 		);
-		const sub = await holdIn(fixture.browser(), Chat, { session, conversation }, "participant");
+		const sub = await holdWith(fixture.browser(), Chat, { session, conversation }, ...CHAT_PARTICIPANT);
 		const forked = await until(sub.view, (value) => texts(value).some((text) => text.startsWith("Echo:")));
 		assert(texts(forked).length >= 1, "the fork carries the main conversation's answer");
 		const delivered = await ingress.deliver(

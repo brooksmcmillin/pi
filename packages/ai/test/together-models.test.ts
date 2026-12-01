@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { buildCatalog } from "../catalog/build.ts";
 import together from "../catalog/providers/together.ts";
 import type { ModelsDevV2Model } from "../catalog/sources/models-dev.ts";
+import { getModel } from "../src/compat.ts";
 import { findEnvKeys, getEnvApiKey } from "../src/env-api-keys.ts";
 
 const originalTogetherApiKey = process.env.TOGETHER_API_KEY;
@@ -41,7 +42,7 @@ function buildTogetherModels() {
 			openRouter: { chat: [], images: [], classifiers: [] },
 			aiGateway: { chat: [], classifiers: [] },
 			nvidiaModelIds: new Map(),
-			radius: [],
+			radius: { chat: [], images: [], classifiers: [] },
 		},
 		true,
 	);
@@ -77,35 +78,23 @@ describe("Together models", () => {
 		});
 	});
 
-	it("models Together reasoning controls from the Together API surface", () => {
+	it("maps synthetic Together reasoning models to the Together thinking toggle", () => {
 		const models = buildTogetherModels();
-		const gptOss = models["openai/gpt-oss-120b"];
-		expect(gptOss.thinkingLevelMap).toEqual({
-			off: null,
-			minimal: null,
-			low: "low",
-			medium: "medium",
-			high: "high",
-			max: null,
-			xhigh: null,
-		});
-		expect(gptOss.compat).toMatchObject({
-			supportsReasoningEffort: true,
-			thinkingFormat: "openai",
-		});
+		for (const id of ["moonshotai/Kimi-K3", "openai/gpt-oss-120b", "deepseek-ai/DeepSeek-V4-Pro-0813"]) {
+			const model = models[id];
+			expect(model.reasoning).toBe(true);
+			expect(model.thinkingLevelMap).toEqual({ minimal: null, low: null, medium: null });
+			expect(model.compat).toMatchObject({ supportsReasoningEffort: false, thinkingFormat: "together" });
+		}
+	});
 
-		const deepSeekV4 = models["deepseek-ai/DeepSeek-V4-Pro-0813"];
-		expect(deepSeekV4.thinkingLevelMap).toEqual({
-			minimal: null,
-			low: null,
-			medium: null,
-			high: "high",
-			xhigh: null,
-		});
-		expect(deepSeekV4.compat).toMatchObject({
-			supportsReasoningEffort: true,
-			thinkingFormat: "together",
-		});
+	it("gives every Together reasoning model the Together thinking toggle", () => {
+		for (const id of ["deepseek-ai/DeepSeek-V4.1-Flash", "zai-org/GLM-5.3"] as const) {
+			const model = getModel("together", id);
+			expect(model.reasoning).toBe(true);
+			expect(model.thinkingLevelMap).toEqual({ minimal: null, low: null, medium: null });
+			expect(model.compat).toMatchObject({ supportsReasoningEffort: false, thinkingFormat: "together" });
+		}
 	});
 
 	it("resolves TOGETHER_API_KEY from the environment", () => {

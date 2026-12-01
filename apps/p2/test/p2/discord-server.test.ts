@@ -150,7 +150,6 @@ async function fixture(t: TestContext) {
 			[
 				DiscordIngress,
 				{
-					variant: "server",
 					unlinked: async ({ generation }: { generation: number }) => {
 						revocations.push(generation);
 						await revoke(generation);

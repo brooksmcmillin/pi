@@ -27,6 +27,7 @@ import {
 	harnessOf,
 	InputGates,
 	Liveness,
+	PluginLoad,
 	SessionLocation,
 	spawnLocation,
 	type WorkerInit,
@@ -78,95 +79,92 @@ const fixture = defineFacet((host, self) => {
 		const harness = harnessOf(self);
 		const worker = workerOf(self);
 		return {
-			variant: "server",
-			members: {
-				startBackground: async (ctx) => {
-					await harness().durable.commit(
-						(tx) =>
-							tx.createTask(background, null, {
-								ownership: { kind: "conversation" },
-								conversationId: ROOT_CONVERSATION_ID,
-								background: true,
-							}),
-						durableContext(ctx),
-					);
-					return null;
-				},
-				armInput: async () => {
-					input = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
-					return null;
-				},
-				inputEntered: async () => {
-					await input!.entered.promise;
-					return null;
-				},
-				releaseInput: async () => {
-					input!.release.resolve();
-					input = undefined;
-					return null;
-				},
-				seed: ({ name, location, parent, archived, legacy }, ctx) =>
-					worker().liveness.call(async () => {
-						const durable = harness().durable;
-						const context = durableContext(ctx);
-						const child = await durable.createConversation({ ownership: { kind: "ownerless" } }, context);
-						await durable.commit(async (tx) => {
-							await configure(tx, child.id, {
-								model: { provider: "faux", modelId: "faux-1" },
-								cwd: location?.cwd ?? worker().location.value.cwd,
-							});
-							if (parent === undefined) {
-								(await tx.doc(Subagents, ROOT_CONVERSATION_ID)).agents[name] = {
-									conversationId: child.id,
-									model: "faux/faux-1",
-									thinkingLevel: "off",
-									tools: [],
-									...(location ? (legacy ? { unplacedCwd: location.cwd } : { location }) : {}),
-									...(archived ? { archived: true } : {}),
-									reported: [],
-								};
-							} else {
-								// The probe's numeric parent is a worker-created Durable conversation ID.
-								const registry = await tx.doc(Subagents, parent as ConversationId);
-								registry.oneShots ??= {};
-								registry.oneShots[name] = {
-									conversationId: child.id,
-									label: name,
-									model: "faux/faux-1",
-									thinkingLevel: "off",
-									tools: [],
-								};
-								if (location) (await tx.doc(InheritedLocation, child.id)).location = location;
-							}
-							await tx.appendEntry(child.id, { kind: "note", data: "preserved child history" });
-						}, context);
-						return child.id;
-					}),
-				inspect: async ({ conversation }, ctx) => {
-					// The wire uses numeric IDs; Durable brands those same persisted identifiers.
-					const { env, location } = await conversationEnvironment(
-						harness().environments,
-						conversation as ConversationId,
-						ctx,
-					);
-					let marker = "";
-					const result = await env.exec(
-						"pwd",
-						{
-							onOutput: (text) => {
-								marker += text;
-							},
+			startBackground: async (ctx) => {
+				await harness().durable.commit(
+					(tx) =>
+						tx.createTask(background, null, {
+							ownership: { kind: "conversation" },
+							conversationId: ROOT_CONVERSATION_ID,
+							background: true,
+						}),
+					durableContext(ctx),
+				);
+				return null;
+			},
+			armInput: async () => {
+				input = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
+				return null;
+			},
+			inputEntered: async () => {
+				await input!.entered.promise;
+				return null;
+			},
+			releaseInput: async () => {
+				input!.release.resolve();
+				input = undefined;
+				return null;
+			},
+			seed: ({ name, location, parent, archived, legacy }, ctx) =>
+				worker().liveness.call(async () => {
+					const durable = harness().durable;
+					const context = durableContext(ctx);
+					const child = await durable.createConversation({ ownership: { kind: "ownerless" } }, context);
+					await durable.commit(async (tx) => {
+						await configure(tx, child.id, {
+							model: { provider: "faux", modelId: "faux-1" },
+							cwd: location?.cwd ?? worker().location.value.cwd,
+						});
+						if (parent === undefined) {
+							(await tx.doc(Subagents, ROOT_CONVERSATION_ID)).agents[name] = {
+								conversationId: child.id,
+								model: "faux/faux-1",
+								thinkingLevel: "off",
+								tools: [],
+								...(location ? (legacy ? { unplacedCwd: location.cwd } : { location }) : {}),
+								...(archived ? { archived: true } : {}),
+								reported: [],
+							};
+						} else {
+							// The probe's numeric parent is a worker-created Durable conversation ID.
+							const registry = await tx.doc(Subagents, parent as ConversationId);
+							registry.oneShots ??= {};
+							registry.oneShots[name] = {
+								conversationId: child.id,
+								label: name,
+								model: "faux/faux-1",
+								thinkingLevel: "off",
+								tools: [],
+							};
+							if (location) (await tx.doc(InheritedLocation, child.id)).location = location;
+						}
+						await tx.appendEntry(child.id, { kind: "note", data: "preserved child history" });
+					}, context);
+					return child.id;
+				}),
+			inspect: async ({ conversation }, ctx) => {
+				// The wire uses numeric IDs; Durable brands those same persisted identifiers.
+				const { env, location } = await conversationEnvironment(
+					harness().environments,
+					conversation as ConversationId,
+					ctx,
+				);
+				let marker = "";
+				const result = await env.exec(
+					"pwd",
+					{
+						onOutput: (text) => {
+							marker += text;
 						},
-						durableContext(ctx),
-					);
-					if (!result.ok) throw new Error(result.error.message);
-					const history = await harness().durable.commit(async (tx) => {
-						// Wire conversation IDs are the same persisted numeric identifiers.
-						const page = await tx.scanEntries({ conversationId: conversation as ConversationId }, 100);
-						return page.items.some((entry) => entry.kind === "note" && entry.data === "preserved child history");
-					}, durableContext(ctx));
-					return { location, marker: marker.trim(), generation: worker().init.generation, history };
-				},
+					},
+					durableContext(ctx),
+				);
+				if (!result.ok) throw new Error(result.error.message);
+				const history = await harness().durable.commit(async (tx) => {
+					// Wire conversation IDs are the same persisted numeric identifiers.
+					const page = await tx.scanEntries({ conversationId: conversation as ConversationId }, 100);
+					return page.items.some((entry) => entry.kind === "note" && entry.data === "preserved child history");
+				}, durableContext(ctx));
+				return { location, marker: marker.trim(), generation: worker().init.generation, history };
 			},
 		};
 	});
@@ -186,7 +184,8 @@ workerMain(
 			await host.close(BACKGROUND_CONTEXT);
 		});
 		host.connect(parent, { principal: SERVER, trusted: true }, context);
-		await plugins.load(
+		const load = new PluginLoad();
+		const report = await plugins.load(
 			host,
 			{
 				kind: "worker",
@@ -200,6 +199,7 @@ workerMain(
 							store,
 							(fn, ctx) => host.root(fn, ctx),
 							await createNodePhotonImages(),
+							load,
 							undefined,
 						),
 					},
@@ -210,6 +210,7 @@ workerMain(
 			},
 			context,
 		);
+		load.loaded(report.failed.map(({ plugin }) => plugin));
 		const ready = host.hold(HarnessHost, {}, context);
 		try {
 			await whenLive(ready);
