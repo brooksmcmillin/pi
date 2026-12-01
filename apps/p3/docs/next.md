@@ -53,4 +53,3 @@ tonight's decisions did not settle, and the open problems of following. To decid
   and keep at the same moment; a thing whose hooks have not finished; what stays when someone leaves; what "where
   it is used" shows; a kind forgetting that a reader only reads; tools made from an old list; and how a session gets
   things without adding them by hand (following, and what else it could be).
-
