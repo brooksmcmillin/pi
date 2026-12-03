@@ -31,6 +31,29 @@ Keybindings, theme and display settings are guest-local: the launcher reads pi's
 changes; `<P2_DATA_DIR>/tui.json` (`TuiPreferences`) holds only server defaults below them. Launcher `config.json`
 holds only per-origin cookies.
 
+## Supervised dev restarts
+
+`npm run dev` forks the backend and every session worker itself. On restart it freezes the resume list, refuses new
+worker launches for that backend, lets it shut down, then kills any remaining worker handles. It starts the replacement
+only after observing their exits. A restart command that times out does not cancel cleanup; a later restart can join it.
+
+On POSIX, before a dev worker runs application code, a `/bin/sh` guard joins its detached process group. On the worker's
+exit or the supervisor's death, the guard signals its own group with SIGKILL. The supervisor waits for guard cleanup as
+well as the worker's exit: it never signals a saved PID or PGID. This covers descendants that remain in the group, not
+ones that start a separate group or session. On Windows the barrier covers the worker process only.
+
+## Upgrading the data-directory lock
+
+Stop every older server, dev supervisor and migration for the directory before starting the upgraded server or
+`migrate-data`. Do not run mixed versions against the same directory. Older versions named their lock after the path
+as supplied; the new version holds one lock for the directory's real path. It also checks the supplied spelling and
+its absolute spelling for an existing lock before opening data. It cannot discover another alias an old server used
+or prevent old binaries from starting after those checks.
+
+A stale legacy lock refuses startup; neither server nor migrator removes it. Before manually removing the exact
+socket named by the error, verify that no server, supervisor, worker or migration still uses that directory. The dev
+supervisor can recover only its own ready child's canonical lock after observing its signal exit.
+
 ## First test hang
 
 After the first timeout, preserve the exact command, commit/diff, Node version, elapsed time and output.

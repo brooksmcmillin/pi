@@ -14,9 +14,18 @@
 // and old transcripts name those paths. Nothing is deleted. A crash redoes the session it was in; a finished session is
 // skipped; running it again is harmless. `--dry-run` builds and verifies every session in a temporary directory and
 // changes nothing. The summary goes to stdout as JSON; the exit code is 1 when a session failed.
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from "node:fs";
+import {
+	copyFileSync,
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	readdirSync,
+	realpathSync,
+	renameSync,
+	rmSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { encodeJsonl, openStore, sqliteBackend } from "@earendil-works/chord";
 import { filesFacet } from "@earendil-works/chord/app/files";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -25,7 +34,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { type Ctx, createHost, type Ref } from "../src/runtime/chord.ts";
 import { hostFiles, hostStore, openHostStore, serverDirectory, sessionDirectory } from "../src/runtime/host-dirs.ts";
 import { HOST } from "../src/runtime/principals.ts";
-import { takeProcessLock } from "../src/runtime/process-lock.ts";
+import { takeServerLock } from "../src/runtime/process-lock.ts";
 import { Files } from "../src/runtime/session-files.ts";
 import { durableStorage } from "../src/runtime/session-store.ts";
 import { type CatalogMigration, migrateCatalog } from "./migrate-catalog.ts";
@@ -63,18 +72,28 @@ export async function migrateData(options: {
 	readonly dataDir: string;
 	readonly dryRun: boolean;
 }): Promise<MigrationSummary> {
-	const { dataDir, dryRun } = options;
-	// The server's lock is named after the data directory as it was given; a resolved spelling is held too.
-	const names = [...new Set([`p2:server:${dataDir}`, `p2:server:${resolve(dataDir)}`])];
-	const unlocks: (() => Promise<void>)[] = [];
+	const { dryRun } = options;
+	let dataDir: string;
 	try {
-		for (const name of names) {
-			unlocks.push(
-				await takeProcessLock(name, 1000).catch(() => {
-					throw new Error(`A p2 server runs on ${dataDir}: stop it first`);
-				}),
-			);
-		}
+		dataDir = realpathSync(options.dataDir);
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		return {
+			...options,
+			server: "absent",
+			catalog: { kind: "absent" },
+			serverData: { shares: { kind: "absent" }, subagents: { kind: "absent" } },
+			sessions: { migrated: [], skipped: [], failed: [] },
+			entries: 0,
+			documents: 0,
+			files: 0,
+			bytes: 0,
+		};
+	}
+	const unlock = await takeServerLock(dataDir, options.dataDir, 1000).catch((error: unknown) => {
+		throw new Error(`A p2 server runs on ${options.dataDir}: stop it first`, { cause: error });
+	});
+	try {
 		const work = dryRun ? mkdtempSync(join(tmpdir(), "p2-migrate-dry-run-")) : dataDir;
 		try {
 			const server = await migrateServer(dataDir, work, dryRun);
@@ -105,12 +124,12 @@ export async function migrateData(options: {
 					summary.failed.push({ id, error: error instanceof Error ? error.message : String(error) });
 				}
 			}
-			return { dataDir, dryRun, server, catalog, serverData, sessions: summary, entries, documents, files, bytes };
+			return { ...options, server, catalog, serverData, sessions: summary, entries, documents, files, bytes };
 		} finally {
 			if (dryRun) rmSync(work, { recursive: true, force: true });
 		}
 	} finally {
-		for (const unlock of unlocks.reverse()) await unlock();
+		await unlock();
 	}
 }
 

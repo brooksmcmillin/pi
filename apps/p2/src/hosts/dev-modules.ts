@@ -33,14 +33,15 @@ const report = () => ({
 
 /**
  * Publishes the report: a dev server to its supervisor over IPC; a session worker (whose IPC channel is Chord's link)
- * as `<P2_DEV_MODULE_DIR>/<server pid>-<pid>.json` (the server forked it: `ppid`), which the dev server reads
+ * as `<P2_DEV_MODULE_DIR>/<server pid>-<pid>.json` (the supervisor may be its parent), which the dev server reads
  * (`LoadedModules`), and removes when it exits.
  */
 function publish(): void {
 	const directory = process.env.P2_DEV_MODULE_DIR;
+	const server = process.env.P2_DEV_MODULE_SERVER;
 	if (publication) return;
-	if (directory) {
-		const file = join(directory, `${process.ppid}-${process.pid}.json`);
+	if (directory && server) {
+		const file = join(directory, `${server}-${process.pid}.json`);
 		if (!reporting) {
 			reporting = true;
 			process.once("exit", () => rmSync(file, { force: true }));

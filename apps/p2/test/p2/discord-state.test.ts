@@ -9,7 +9,7 @@ import { openNodeSqliteDatabase } from "@earendil-works/chord/sqlite/node";
 import { createRegistry, defineDoc, Harness } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { obj, unknown } from "@earendil-works/pi-schema";
-import { BACKGROUND_CONTEXT, defineFacet, defineState, local, method, propertiesOf, record } from "@p2/app/v1";
+import { BACKGROUND_CONTEXT, defineDocument, defineFacet, local, method, propertiesOf, record } from "@p2/app/v1";
 import { BindingSchema, PendingSchema } from "../../plugins/discord/contract.ts";
 import { FIRST_BOT } from "../../plugins/discord/fleet.ts";
 import { DiscordState } from "../../plugins/discord/server.ts";
@@ -29,7 +29,7 @@ for (const version of [1, 2]) {
 		const { botId: _bindingBot, ...singleBotBinding } = propertiesOf(BindingSchema);
 		const { generation: _generation, ...pendingV2 } = propertiesOf(PendingSchema);
 		const { botId: _pendingBot, ...pendingV1 } = pendingV2;
-		const legacy = defineState("p2.discord-bindings", {
+		const legacy = defineDocument("p2.discord-bindings", {
 			version,
 			schema: obj({
 				bindings: record(version === 1 ? obj(singleBotBinding) : BindingSchema),
@@ -61,7 +61,7 @@ for (const version of [1, 2]) {
 		const named = version === 1 ? {} : { botId: "existing-bot" };
 		const oldFacet = defineFacet((host) =>
 			host.serve(Probe, (_params, self) => {
-				const state = self.state(legacy);
+				const state = self.document(legacy);
 				return {
 					seed: async (ctx) => {
 						await state.change((draft) => {
@@ -82,7 +82,7 @@ for (const version of [1, 2]) {
 		);
 		const currentFacet = defineFacet((host) =>
 			host.serve(Probe, (_params, self) => {
-				const state = self.state(DiscordState);
+				const state = self.document(DiscordState);
 				return { seed: async () => null, read: async () => state.value };
 			}),
 		);

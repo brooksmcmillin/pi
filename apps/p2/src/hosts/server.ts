@@ -41,7 +41,7 @@ import { captureProcessLogs, processLogs } from "../runtime/logs.ts";
 import { mintOwnerLink } from "../runtime/owner-link.ts";
 import { signIn } from "../runtime/page.ts";
 import { isGuest, isOwner, type P2Principal, principalAttributes, SERVER } from "../runtime/principals.ts";
-import { takeProcessLock } from "../runtime/process-lock.ts";
+import { serverLockName, takeServerLock } from "../runtime/process-lock.ts";
 import {
 	Authenticators,
 	findRoute,
@@ -64,6 +64,7 @@ import { type BundleInput, buildTuiBundle, type TuiBundle, tuiManifest } from ".
 import { devControl } from "./dev.ts";
 import { readDevCommand, sendDevCommand, serveDevChannel } from "./dev-channel.ts";
 import { LoadedModules, loadedModuleHashes, loadedPluginFiles } from "./dev-modules.ts";
+import { devWorkerFork } from "./dev-workers.ts";
 import {
 	createP2Plugins,
 	listPlugins,
@@ -157,10 +158,13 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 	const resume: unknown = dev ? JSON.parse(process.env.P2_DEV_RESUME ?? "[]") : [];
 	if (!Array.isArray(resume) || !resume.every((id: unknown) => typeof id === "string"))
 		throw new Error("Invalid dev resume list");
-	const dataDir = options.dataDir ?? process.env.P2_DATA_DIR ?? join(homedir(), ".pi", "p2");
+	const directory = options.dataDir ?? process.env.P2_DATA_DIR ?? join(homedir(), ".pi", "p2");
+	mkdirSync(directory, { recursive: true, mode: 0o700 });
+	// Pin both the lock and subsequent I/O: redirecting a symlink must not move writes outside the locked directory.
+	const dataDir = await realpath(directory);
+	const requestedDir = (supervised ? process.env.P2_DEV_REQUESTED_DATA_DIR : undefined) ?? directory;
 	// The user plugin root (`<data>/plugins/`): created here, so the plugin watcher watches it from the start.
 	const userRoot = userPluginsDirectory(dataDir);
-	mkdirSync(userRoot, { recursive: true, mode: 0o700 });
 	/** Where plugins are found, in order: the built-ins win a name. */
 	const roots = [PLUGINS_DIRECTORY, userRoot];
 	/**
@@ -172,19 +176,14 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 		const user = [...listPlugins(userRoot).keys()].filter((name) => !builtIns.has(name));
 		return [...selectPlugins(builtIns, options.plugins), ...user].sort();
 	};
-	let plugins = currentSelection();
+	let plugins: string[];
 	const devModules = dev
 		? new LoadedModules(loadedModuleHashes, loadedPluginFiles, join(dataDir, "dev-modules"))
 		: undefined;
 	const fake = options.fake ?? process.env.P2_FAKE === "1";
-	mkdirSync(join(dataDir, "sessions"), { recursive: true, mode: 0o700 });
-	// The local owner is whoever can read this directory's owner key, and not every file in it is 0600 (SQLite
-	// stores, mcp.json): a directory made before p2 (another umask) is made private too.
-	chmodSync(dataDir, 0o700);
-	// One server per data directory: a lock another server holds refuses the start after a short wait (a restart's old
-	// server may still be exiting).
-	const unlock = await takeProcessLock(`p2:server:${dataDir}`, 5000).catch((error: unknown) => {
-		throw new Error(`Another p2 server uses ${dataDir}`, { cause: error });
+	// A restart's old server may still be exiting.
+	const unlock = await takeServerLock(dataDir, requestedDir, 5000).catch((error: unknown) => {
+		throw new Error(`Another p2 server uses ${requestedDir}`, { cause: error });
 	});
 	const allowedHosts = options.allowedHosts ?? parseAllowedHosts(process.env.P2_ALLOWED_HOSTS);
 	// The server's Chord store (`<data>/server/store.sqlite`): persisted documents, tables and job runs of its
@@ -195,9 +194,15 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 	// below writes what workers and owner pages send. Only when settings.json's `telemetry` is true, read once here (a
 	// change needs a restart): off, nothing is opened, the hosts use Chord's NOOP adapter, workers and pages record
 	// nothing (no sampling: Chord offers none, and recording everything cost the phone a third of a core).
-	const telemetryOn = readTelemetrySetting(join(dataDir, "settings.json"));
+	let telemetryOn: boolean;
 	let telemetry: Awaited<ReturnType<typeof openTelemetry>> | undefined;
 	try {
+		// Only the local owner may read the owner key and stores, even in a directory created with another umask.
+		chmodSync(dataDir, 0o700);
+		mkdirSync(userRoot, { recursive: true, mode: 0o700 });
+		mkdirSync(join(dataDir, "sessions"), { recursive: true, mode: 0o700 });
+		plugins = currentSelection();
+		telemetryOn = readTelemetrySetting(join(dataDir, "settings.json"));
 		assertMigrated(dataDir);
 		telemetry = telemetryOn ? await openTelemetry(dataDir) : undefined;
 		store = await openHostStore(serverDirectory(dataDir), { outbox: backupConfigured() }, BACKGROUND_CONTEXT).catch(
@@ -245,7 +250,10 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 	 * plugins' web facets as scripts that apply in place; served by `web.ts` with p2's own access rules (no routes).
 	 */
 	const surface = serveWeb
-		? webSurface(host, { plugins: chordPlugins, entry: WEB_ENTRY, ...WEB_RESOLUTION, routes: false })
+		? webSurface<P2Principal>(
+				{ plugins: chordPlugins, entry: WEB_ENTRY, ...WEB_RESOLUTION, routes: false },
+				BACKGROUND_CONTEXT,
+			)
 		: undefined;
 	// Listen first so plugins see the actual port, but capture requests/upgrades BEFORE listening.
 	// A reconnect can arrive while plugins load: without an upgrade listener Node treats it as
@@ -306,13 +314,20 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 			fake,
 			telemetry: telemetryOn,
 			entry: fileURLToPath(new URL("./worker.ts", import.meta.url)),
+			...(supervised ? { fork: devWorkerFork() } : {}),
 			// A young generation of at most 2 MiB per semi-space (default 16): V8 grows it to 32 MiB committed during bursts
 			// and keeps most of it, about 26 MiB of every worker's private memory; the cap costs a few ms more minor GC
 			// per run (measured: 53 minor GCs instead of 14 over a start and a turn, 18-23 ms instead of 15, same CPU).
 			execArgv: ["--max-semi-space-size=2", "--import", new URL("../source.ts", import.meta.url).href],
 			env: {
 				...options.workerEnv,
-				...(dev ? { P2_DEV: "1", P2_DEV_MODULE_DIR: join(dataDir, "dev-modules") } : {}),
+				...(dev
+					? {
+							P2_DEV: "1",
+							P2_DEV_MODULE_SERVER: String(process.pid),
+							P2_DEV_MODULE_DIR: join(dataDir, "dev-modules"),
+						}
+					: {}),
 			},
 			...((options.idleMs ?? process.env.P2_IDLE_MS)
 				? { idleMs: options.idleMs ?? Number(process.env.P2_IDLE_MS) }
@@ -384,13 +399,12 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 		return current;
 	};
 	const stopDevEvents = dev
-		? workers.subscribe(({ session, running, generation, pid }) =>
+		? workers.subscribe(({ session, running, generation }) =>
 				process.send?.({
 					type: "dev-worker",
 					sessionId: session,
 					running,
 					generation,
-					...(pid === undefined ? {} : { pid }),
 				}),
 			)
 		: undefined;
@@ -455,6 +469,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 		await host.close(BACKGROUND_CONTEXT).catch(() => {});
 		await telemetry?.close().catch(() => {});
 		await store.close(BACKGROUND_CONTEXT).catch(() => {});
+		surface?.close();
 		p2Plugins.close();
 		stopLogs();
 		await new Promise<void>((resolve) => http.close(() => resolve()));
@@ -946,7 +961,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 			);
 	});
 	markLoaded();
-	if (supervised) process.send?.({ type: "dev-ready" });
+	if (supervised) process.send?.({ type: "dev-ready", lock: serverLockName(dataDir) });
 	let closing: Promise<void> | undefined;
 	return {
 		host,
@@ -969,6 +984,7 @@ export async function startServer(options: ServerOptions = {}): Promise<P2Server
 				await host.close(BACKGROUND_CONTEXT);
 				await telemetry?.close();
 				await store.close(BACKGROUND_CONTEXT);
+				surface?.close();
 				p2Plugins.close();
 				stopLogs();
 				http.closeAllConnections();
@@ -1069,6 +1085,11 @@ const PROTOCOL_ERROR_LOG_MS = 60_000;
 const CLOSE_DEADLINE_MS = 8000;
 
 if (process.argv[1] !== undefined && import.meta.url === pathToFileURL(process.argv[1]).href) {
+	// Loss of the supervisor also loses its worker exit statuses. Never continue standalone or invent exits.
+	if (process.env.P2_DEV === "1" && process.env.P2_DEV_SUPERVISOR_PID !== undefined) {
+		if (!process.connected || process.ppid !== Number(process.env.P2_DEV_SUPERVISOR_PID)) process.exit(1);
+		process.once("disconnect", () => process.exit(1));
+	}
 	// Provider logins and server plugins (e.g. the Radius gateway) fetch in this process too.
 	configureFetch();
 	const server = await startServer();

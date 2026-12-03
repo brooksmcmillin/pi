@@ -1,6 +1,6 @@
 //! Linux, macOS and Android.
 
-use super::{OpenMode, ShellConfig, path_exists};
+use super::{CommandTransport, OpenMode, ShellConfig, path_exists};
 use crate::errors::Failure;
 use serde_json::{Map, Value};
 use std::ffi::{CString, OsStr};
@@ -135,6 +135,15 @@ pub fn open(path: &str, mode: OpenMode) -> io::Result<File> {
         OpenMode::ReadWrite => options.read(true).write(true),
     };
     options.open(path)
+}
+
+/// A directory opened to flush its names: read-only, as POSIX opens one. `O_DIRECTORY` refuses anything else at the
+/// open itself (`ENOTDIR`): without it a FIFO would block the open until a writer came.
+pub fn open_directory(path: &str) -> io::Result<File> {
+    OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY)
+        .open(path)
 }
 
 pub fn realpath(path: &str) -> io::Result<String> {
@@ -276,7 +285,7 @@ pub fn shell_config(shell_path: Option<&str>) -> Result<ShellConfig, Failure> {
     let shell = |program: &str| ShellConfig {
         program: program.into(),
         args: vec!["-c".into()],
-        command_on_stdin: false,
+        transport: CommandTransport::Argv,
     };
     if let Some(configured) = shell_path {
         if path_exists(configured) {

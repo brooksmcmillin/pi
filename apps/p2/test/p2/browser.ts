@@ -25,6 +25,15 @@ export const composerText = `document.querySelector(${JSON.stringify(COMPOSER)})
 export const setComposer = (text: string): string =>
 	`(()=>{const e=document.querySelector(${JSON.stringify(COMPOSER)});e.focus();e.textContent=${JSON.stringify(text)};const s=getSelection();s.selectAllChildren(e);s.collapseToEnd();e.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}));})()`;
 
+/** Startup and failed-start cleanup have their own deadlines so they can reap Chromium before the case ends. */
+function pollChromium(check: () => boolean | Promise<boolean>, timeoutMs: number, what: string): Promise<void> {
+	const deadline = performance.now() + timeoutMs;
+	return poll(() => {
+		if (performance.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+		return check();
+	}, what);
+}
+
 export class Browser {
 	readonly process: ChildProcess;
 	readonly profile: string;
@@ -88,7 +97,7 @@ export class Browser {
 		const exited = () => process.pid === undefined || process.exitCode !== null || process.signalCode !== null;
 		try {
 			let port = "";
-			await poll(
+			await pollChromium(
 				() => {
 					if (startupError) throw startupError;
 					if (exited()) throw new Error("Chromium exited during startup");
@@ -104,7 +113,7 @@ export class Browser {
 				"Chromium debugging port",
 			);
 			let debuggerUrl = "";
-			await poll(
+			await pollChromium(
 				async () => {
 					const targets = (await (
 						await fetch(`http://127.0.0.1:${port}/json`, {
@@ -132,10 +141,10 @@ export class Browser {
 			if (!exited()) {
 				process.kill("SIGTERM");
 				try {
-					await poll(exited, 5000, "Chromium startup cleanup");
+					await pollChromium(exited, 5000, "Chromium startup cleanup");
 				} catch {
 					process.kill("SIGKILL");
-					await poll(exited, 5000, "Chromium startup termination");
+					await pollChromium(exited, 5000, "Chromium startup termination");
 				}
 			}
 			rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
@@ -206,7 +215,7 @@ export class Browser {
 		return response.result.value;
 	}
 	wait(expression: string): Promise<void> {
-		return poll(() => this.evaluate<boolean>(`Boolean(${expression})`), 30_000, expression);
+		return poll(() => this.evaluate<boolean>(`Boolean(${expression})`), expression);
 	}
 	/** Gives this profile the local owner's session cookie, as the owner's sign-in link would. */
 	async signIn(owner: { readonly port: number; readonly cookie: string }): Promise<void> {
@@ -230,7 +239,7 @@ export class Browser {
 	async open(url: string): Promise<void> {
 		const result = (await this.call("Page.navigate", { url })) as { loaderId?: string; errorText?: string };
 		if (result.errorText) throw new Error(result.errorText);
-		if (result.loaderId) await poll(() => this.loaded.has(result.loaderId!), 30_000, "new document loaded");
+		if (result.loaderId) await poll(() => this.loaded.has(result.loaderId!), "new document loaded");
 	}
 	/**
 	 * Runs a browser-only component fixture (`test/fixtures/<name>`) in the open page, compiled like the web bundle
@@ -268,13 +277,13 @@ export class Browser {
 	async close(): Promise<void> {
 		await this.call("Browser.close").catch(() => {});
 		this.socket.close();
-		// Browser.close acknowledges before Chromium (or its Docker wrapper) finishes flushing the profile.
-		const exited = () => this.process.exitCode !== null || this.process.signalCode !== null;
-		try {
-			await poll(exited, 5000, "Chromium shutdown");
-		} catch {
-			this.process.kill("SIGTERM");
-			await poll(exited, 5000, "Chromium termination");
+		// Browser.close acknowledges before Chromium (or its Docker wrapper) finishes flushing the profile: its exit, or
+		// SIGTERM after 5 s of grace (a policy of the close, not a wait of the test).
+		if (this.process.exitCode === null && this.process.signalCode === null) {
+			const exited = new Promise((resolve) => this.process.once("exit", resolve));
+			const grace = setTimeout(() => this.process.kill("SIGTERM"), 5000);
+			await exited;
+			clearTimeout(grace);
 		}
 		rmSync(this.profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 	}
