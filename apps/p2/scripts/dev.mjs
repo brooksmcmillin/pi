@@ -1,20 +1,25 @@
 import { fork } from "node:child_process";
-import { readFileSync, realpathSync } from "node:fs";
+import { mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
+import { clearStaleLock } from "@earendil-works/chord/workers/child";
 import { serveDevChannel } from "../src/hosts/dev-channel.ts";
+import { DevWorkerOwner } from "../src/hosts/dev-workers.ts";
 import { capturePublishedLogs } from "../src/runtime/logs.ts";
+import { serverLockName } from "../src/runtime/process-lock.ts";
 
 // Source saves never restart this process or its child. The private channel/SIGUSR2 request explicit restarts.
 const root = process.cwd();
-const dataDir = process.env.P2_DATA_DIR ?? join(homedir(), ".pi", "p2");
+const requestedDir = process.env.P2_DATA_DIR ?? join(homedir(), ".pi", "p2");
+mkdirSync(requestedDir, { recursive: true, mode: 0o700 });
+const dataDir = realpathSync(requestedDir);
+const lock = serverLockName(dataDir);
 capturePublishedLogs("dev", dataDir);
 const resume = JSON.parse(process.env.P2_DEV_RESUME ?? "[]");
 if (!Array.isArray(resume) || !resume.every((id) => typeof id === "string")) throw new Error("Invalid dev resume list");
 const running = new Set(resume);
-// Detached session workers outlive a server that has to be SIGKILLed. Keep their process-group leaders so the
-// supervisor can finish the old generation's teardown before starting its replacement.
-const workerGroups = new Map();
+let workers;
 const workerGenerations = new Map();
 const pending = new Map();
 let next = 0;
@@ -23,27 +28,39 @@ let ready;
 let frozenChild;
 let busy = false;
 let closing = false;
+let stopping;
+let lockCleared = Promise.resolve();
 
 function start() {
+	stopping = undefined;
+	frozenChild = undefined;
+	let heldLock = false;
 	const current = fork(resolve(root, "src/hosts/server.ts"), [], {
 		cwd: root,
+		serialization: "advanced",
 		stdio: ["inherit", "inherit", "inherit", "ipc"],
 		execArgv: ["--import", resolve(root, "src/source.ts")],
 		env: {
 			...process.env,
+			P2_DATA_DIR: dataDir,
+			P2_DEV_REQUESTED_DATA_DIR: requestedDir,
 			P2_DEV: "1",
 			P2_DEV_SUPERVISOR_PID: String(process.pid),
 			P2_DEV_RESUME: JSON.stringify([...running]),
 		},
 	});
 	child = current;
+	workers = new DevWorkerOwner(current);
 	// Settles with the server's `dev-ready` or its exit, however late: a command waits for it 30 s at most
 	// (`readyWithin`), and one that gave up leaves the next to find it ready (a slow start on a loaded machine used to
 	// refuse every later command; ERNDL-1412).
 	ready = new Promise((resolve, reject) => {
 		current.on("message", (message) => {
 			if (child !== current || !message || typeof message !== "object") return;
-			if (message.type === "dev-ready") resolve();
+			if (message.type === "dev-ready") {
+				heldLock = message.lock === lock;
+				resolve();
+			}
 			if (message.type === "dev-result") {
 				const request = pending.get(message.id);
 				pending.delete(message.id);
@@ -60,12 +77,10 @@ function start() {
 				const previous = workerGenerations.get(message.sessionId);
 				if (previous === undefined || message.generation >= previous) {
 					workerGenerations.set(message.sessionId, message.generation);
-					if (message.running === true && Number.isSafeInteger(message.pid) && message.pid > 0) {
+					if (message.running === true) {
 						running.add(message.sessionId);
-						workerGroups.set(message.sessionId, message.pid);
 					} else if (message.running === false) {
 						running.delete(message.sessionId);
-						workerGroups.delete(message.sessionId);
 					}
 				}
 			}
@@ -77,6 +92,11 @@ function start() {
 			);
 			reject(error);
 			if (child === current) child = undefined;
+			// Only a ready child confirmed this lock. A failed start may have found someone else's stale socket.
+			if (heldLock && signal) {
+				lockCleared = clearStaleLock(lock, BACKGROUND_CONTEXT);
+				void lockCleared.catch((error) => console.error(`p2 dev: cannot clear server lock: ${error.message}`));
+			}
 			for (const request of pending.values()) request.reject(error);
 			pending.clear();
 			// No crash/save retry: the owner controls when another process starts.
@@ -95,21 +115,14 @@ function readyWithin() {
 	return Promise.race([ready, late]).finally(() => clearTimeout(timeout));
 }
 
-function isWorkerGroup(pid) {
-	try {
-		const lock = `CHORD2_LOCK=p2:${realpathSync(dataDir)}:worker:`;
-		const environment = readFileSync(`/proc/${pid}/environ`, "utf8").split("\0");
-		if (!environment.some((entry) => entry.startsWith(lock))) return false;
-		// /proc/<pid>/stat: fields after the parenthesized command begin with state, ppid, pgrp.
-		const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-		const fields = stat.slice(stat.lastIndexOf(") ") + 2).split(" ");
-		return Number(fields[2]) === pid;
-	} catch {
-		return false;
-	}
+function stop() {
+	// Restart and shutdown can race; neither may signal twice, clear twice, or release dev-control mid-cleanup.
+	stopping ??= stopGeneration();
+	return stopping;
 }
 
-async function stop() {
+async function stopGeneration() {
+	workers.fence();
 	const current = child;
 	if (current) {
 		await new Promise((done) => {
@@ -121,18 +134,10 @@ async function stop() {
 			current.kill("SIGTERM");
 		});
 	}
-	// A graceful server close already killed these groups. If the deadline killed the server first, its detached
-	// workers still own their stores and locks; kill exactly the groups that server reported before replacement.
-	for (const pid of workerGroups.values()) {
-		if (!isWorkerGroup(pid)) continue;
-		try {
-			process.kill(-pid, "SIGKILL");
-		} catch {
-			// The server closed it already.
-		}
-	}
-	workerGroups.clear();
+	// The backend may have died before a launch was ever reported running. Only its owner's exits are a barrier.
+	await workers.stop();
 	workerGenerations.clear();
+	await lockCleared;
 }
 
 async function execute(command) {
@@ -151,7 +156,18 @@ async function execute(command) {
 			frozenChild = child;
 			child?.send({ type: "dev-notice", result: { ok: true, message: "Restarting server" } });
 			console.log(`p2 dev: restarting backend; preserving ${running.size} running workers`);
-			await stop();
+			// Bound this command's wait, not teardown itself: shutdown and a later restart join the same exits.
+			let timer;
+			try {
+				await Promise.race([
+					stop(),
+					new Promise((_, reject) => {
+						timer = setTimeout(() => reject(new Error("Dev generation did not stop within 20 seconds")), 20_000);
+					}),
+				]);
+			} finally {
+				clearTimeout(timer);
+			}
 			if (closing) throw new Error("The dev supervisor is closing");
 			await start();
 			const result = { ok: true, message: "Restarted server" };
@@ -196,7 +212,6 @@ async function execute(command) {
 		return result;
 	} finally {
 		busy = false;
-		frozenChild = undefined;
 	}
 }
 

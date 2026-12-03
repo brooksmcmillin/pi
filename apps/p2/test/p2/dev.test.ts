@@ -660,7 +660,7 @@ test("a forced dev restart reaps locked workers before resuming their stores", D
 	await mkdir(join(probeDirectory, "nested"), { recursive: true });
 	await pluginPackage(probeDirectory);
 	await writeFile(join(probeDirectory, "contract.ts"), contractSource);
-	await writeFile(join(probeDirectory, "nested/label.ts"), 'export const label = "forced-restart";');
+	await writeFile(join(probeDirectory, "nested/label.ts"), "export const label = String(process.ppid);");
 	for (const kind of ["server", "worker"] as const)
 		await writeFile(join(probeDirectory, `${kind}.ts`), facetSource(kind));
 
@@ -689,38 +689,44 @@ test("a forced dev restart reaps locked workers before resuming their stores", D
 	t.signal.addEventListener("abort", () => console.error(log));
 	const ports = () => [...log.matchAll(/p2: http:\/\/127\.0\.0\.1:(\d+)/g)].map((match) => Number(match[1]));
 	let browser: Host | undefined;
-	let oldWorkerPid: number | undefined;
 	try {
-		await poll(() => ports().length === 1, "initial server");
+		await poll(() => {
+			assert.equal(child.exitCode, null, log);
+			assert.equal(child.signalCode, null, log);
+			return ports().length === 1;
+		}, "initial server");
 		const ownerOf = localOwners(dataDir);
 		browser = clientHost(await ownerOf(ports()[0]!));
 		const sessions = await holdWith(browser, Sessions, {}, ...SESSIONS_OWNER);
 		const session = await sessions.create({ cwd: directory }, BACKGROUND_CONTEXT);
 		const probe = browser.hold(Probe, { session: session.id }, BACKGROUND_CONTEXT);
 		const oldPid = await probe.pid(BACKGROUND_CONTEXT);
-		oldWorkerPid = oldPid;
+		assert.equal(await probe.label(BACKGROUND_CONTEXT), String(child.pid), "the supervisor forked the worker");
 		const chat = await holdWith(browser, Chat, { session: session.id, conversation: 1 }, ...CHAT_PARTICIPANT);
 		await chat.send({ text: "forced-restart-persisted", requestId: "forced-restart" }, BACKGROUND_CONTEXT);
 		await until(chat.view, (value) =>
 			Boolean(value?.entries.some((entry) => JSON.stringify(entry.model).includes("forced-restart-persisted"))),
 		);
 
-		// An unrelated server never waits for or steals a live data-directory lock.
-		const contender = spawn(process.execPath, ["--import", "./src/source.ts", "src/hosts/server.ts"], {
-			cwd: project,
-			stdio: ["ignore", "pipe", "pipe"],
-			env: { ...environment, P2_DEV: "0" },
-		});
-		let contenderLog = "";
-		contender.stdout.on("data", (chunk: Buffer) => {
-			contenderLog += chunk.toString();
-		});
-		contender.stderr.on("data", (chunk: Buffer) => {
-			contenderLog += chunk.toString();
-		});
-		const [code] = (await once(contender, "close")) as [number | null];
-		assert.notEqual(code, 0);
-		assert.match(contenderLog, /Another p2 server uses /);
+		// Neither a second supervisor nor an unrelated backend can steal the live locks.
+		for (const [entry, refusal] of [
+			["scripts/dev.mjs", /dev-control:.*held by another process/],
+			["src/hosts/server.ts", /Another p2 server uses /],
+		] as const) {
+			const contender = spawn(process.execPath, ["--import", "./src/source.ts", entry], {
+				cwd: project,
+				stdio: ["ignore", "pipe", "pipe"],
+				env: { ...environment, P2_DEV: "0" },
+			});
+			let contenderLog = "";
+			for (const stream of [contender.stdout, contender.stderr])
+				stream.on("data", (chunk: Buffer) => {
+					contenderLog += chunk.toString();
+				});
+			const [code] = await once(contender, "close");
+			assert.notEqual(code, 0);
+			assert.match(contenderLog, refusal);
+		}
 
 		const serverProbe = browser.hold(ServerProbe, {}, BACKGROUND_CONTEXT);
 		const serverPid = await serverProbe.pid(BACKGROUND_CONTEXT);
@@ -731,7 +737,6 @@ test("a forced dev restart reaps locked workers before resuming their stores", D
 		assert.throws(() => process.kill(serverPid, 0), { code: "ESRCH" }, "the supervisor forced the old server out");
 		assert.equal(restarted.ok, true, restarted.message);
 		assert.throws(() => process.kill(oldPid, 0), { code: "ESRCH" }, "the stopped worker was reaped before resume");
-		oldWorkerPid = undefined;
 		await poll(() => ports().length === 2, "replacement server");
 		await browser.close(BACKGROUND_CONTEXT);
 		browser = clientHost(await ownerOf(ports()[1]!));
@@ -752,13 +757,6 @@ test("a forced dev restart reaps locked workers before resuming their stores", D
 			const closed = once(child, "close");
 			child.kill("SIGTERM");
 			await closed;
-		}
-		if (oldWorkerPid !== undefined) {
-			try {
-				process.kill(-oldWorkerPid, "SIGKILL");
-			} catch {
-				// The fixed supervisor already reaped it.
-			}
 		}
 		await rm(directory, { recursive: true, force: true });
 	}

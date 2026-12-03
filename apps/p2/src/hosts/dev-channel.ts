@@ -24,7 +24,8 @@ export async function readDevCommand(request: IncomingMessage): Promise<DevComma
 export async function serveDevChannel(dataDir: string, execute: (command: DevCommand) => Promise<DevResult>) {
 	await mkdir(dataDir, { recursive: true, mode: 0o700 });
 	const directory = await realpath(dataDir);
-	const unlock = await takeProcessLock(`p2:dev-control:${directory}`);
+	// A deep macOS TMPDIR needs async filesystem work before even an uncontended lock can listen.
+	const unlock = await takeProcessLock(`p2:dev-control:${directory}`, 1000);
 	const path = join(directory, "dev.sock");
 	let ownsPath = false;
 	const server = createServer((request, response) => {

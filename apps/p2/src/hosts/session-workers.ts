@@ -7,7 +7,13 @@ import type { FollowAttachment, FollowObserver, Store } from "@earendil-works/ch
 import { BACKGROUND_CONTEXT, type Context, withoutAbortSignal } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { BaseInputs, Plugins } from "@earendil-works/chord/plugins";
-import { createWorkers, type WorkerState, type Workers, type WorkersError } from "@earendil-works/chord/workers";
+import {
+	createWorkers,
+	type WorkerFork,
+	type WorkerState,
+	type Workers,
+	type WorkersError,
+} from "@earendil-works/chord/workers";
 import { type Host, Session } from "../runtime/chord.ts";
 import { logWriter, processLogs } from "../runtime/logs.ts";
 import { canView, type P2Principal } from "../runtime/principals.ts";
@@ -32,6 +38,7 @@ export type SessionWorkersOptions = {
 	/** Whether workers record and send telemetry (`WorkerInit.telemetry`; settings.json's `telemetry`). */
 	readonly telemetry: boolean;
 	readonly entry: string;
+	readonly fork?: WorkerFork;
 	readonly execArgv: readonly string[];
 	readonly env?: Readonly<Record<string, string>>;
 	/** A worker with no references, calls or Durable tasks stops after this long (default 5 minutes). */
@@ -118,6 +125,7 @@ export class SessionWorkers implements SessionWorkerControl {
 			{
 				kind: "worker",
 				entry: options.entry,
+				...(options.fork === undefined ? {} : { fork: options.fork }),
 				store: options.store,
 				execArgv: options.execArgv,
 				...(options.env === undefined ? {} : { env: options.env }),

@@ -175,7 +175,7 @@ export async function startFixture(
 	};
 	return {
 		server,
-		dataDir,
+		dataDir: server.dataDir,
 		workspace,
 		get owner() {
 			return ownerOf();

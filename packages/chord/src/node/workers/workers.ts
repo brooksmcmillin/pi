@@ -34,7 +34,7 @@ import {
 	uncrossedReport,
 } from "./control.ts";
 import { clearStaleLock } from "./lock.ts";
-import { type Exit, WorkerProcess } from "./process.ts";
+import { type Exit, type WorkerFork, WorkerProcess } from "./process.ts";
 import { runsAll, type StartSet, sameStart, startSetOf } from "./runs.ts";
 
 /** What `createWorkers` takes. `kind`, `entry`, `execArgv` and `env` are bootstrap; the functions are called per use. */
@@ -46,6 +46,8 @@ export type WorkersOptions<P extends Principal, K extends KindShape> = {
 	 * (their `--conditions` resolve the bundle's imports too) and its environment.
 	 */
 	readonly entry: string;
+	/** Who launches and owns each worker; by default this server forks it locally. */
+	readonly fork?: WorkerFork;
 	readonly execArgv?: readonly string[];
 	readonly env?: Readonly<Record<string, string>>;
 	/**
@@ -670,6 +672,7 @@ class WorkersComponent implements Workers<HostKind> {
 		const process = new WorkerProcess(
 			{
 				entry: base.file(),
+				...(this.#options.fork === undefined ? {} : { fork: this.#options.fork }),
 				// No `--enable-source-maps`: Node would parse the base's whole map at the first stack made text (Chord makes a
 				// kept error's stack text at once), a p2 session worker's about 1M positions, 50 MiB of its heap for its
 				// life. Stacks name the bundle's files and functions; its source maps lie beside them (an app passes the
@@ -679,6 +682,7 @@ class WorkersComponent implements Workers<HostKind> {
 				...(onOutput === undefined ? {} : { onOutput: (stream, chunk) => onOutput(address, stream, chunk) }),
 			},
 			{
+				spawned: () => this.#state.refresh(),
 				control: (message) => this.#control(routed, child, message),
 				linkLost: () => this.#linkLost(child),
 				linkClosed: () => this.#linkClosed(child),
@@ -1211,6 +1215,7 @@ function stateOf(addresses: ReadonlyMap<string, Routed>): Record<string, WorkerS
 			state[key] = { status: "failed", ...failure };
 		} else if (child !== undefined) {
 			const { pid, startedAt } = child.process;
+			if (pid < 0) continue; // The launcher has not spawned a process yet.
 			const { status, incarnation } = child;
 			state[key] = { status, pid, startedAt, ...(incarnation === undefined ? {} : { incarnation }) };
 		}

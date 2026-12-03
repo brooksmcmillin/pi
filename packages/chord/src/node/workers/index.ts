@@ -3,6 +3,7 @@
 // server; `workerMain` is the worker's side (also `@earendil-works/chord/workers/child`, without esbuild). Node-only.
 
 export * from "./child.ts";
+export type { WorkerBootstrap, WorkerFork } from "./process.ts";
 export {
 	createWorkers,
 	type WorkerState,
