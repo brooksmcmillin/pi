@@ -49,6 +49,7 @@ test(
 					sandbox: { type: "gondolin" as const, host: "local", mounts: [{ host: sandbox, guest: sandbox }] },
 					ssh: { type: "ssh" as const, host: "offline.invalid" },
 				})),
+				machines: self.derive([], () => ({ kind: "signedOut" as const })),
 				tests: self.derive([], () => ({})),
 				failure: self.derive([], () => null),
 				reload: async () => null,

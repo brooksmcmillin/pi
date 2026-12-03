@@ -7,8 +7,8 @@ import { int, obj } from "@earendil-works/pi-schema";
 import {
 	type Context,
 	type Ctx,
+	defineDocument,
 	defineFacet,
-	defineState,
 	deriveTyped,
 	followNative,
 	forbidden,
@@ -41,7 +41,7 @@ import {
 import { FIRST_BOT, Fleet } from "./fleet.ts";
 import { Relay, type RelayState, type SessionPort } from "./relay.ts";
 
-export const DiscordState = defineState("p2.discord-bindings", {
+export const DiscordState = defineDocument("p2.discord-bindings", {
 	schema: obj({
 		bindings: record(RelayBindingSchema),
 		pending: record(PendingSchema),
@@ -99,7 +99,7 @@ export default defineFacet((host) => {
 		const archivedChanges = nativeOf(self, ArchivedSessionChanges, "The archived session changes");
 		const reservedChannels = new Set<string>();
 		const statuses = self.get(StatusStore, {});
-		const state = self.state(DiscordState);
+		const state = self.document(DiscordState);
 		const dataDir = () => server.info.value.dataDir;
 		const fleet = self.open(
 			() => Fleet.open(dataDir()),

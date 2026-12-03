@@ -2,23 +2,21 @@
 
 Companion to [the maintenance map](fork-maintenance.md). This is a snapshot, not a list of all files to test.
 
-- Upstream: `v1.7.0`, `fb0fe823539f6d04850f6e34748c01f01f212e1f` (commit).
-- Candidate: `965742b57cb21c743588a1db73fe15a510477317` (**tree object**, retaining pre-refresh documentation and including the Rust import-formatting fix; not a commit).
-- Merge inputs: HEAD `9f6b97ca9db49c97e844da23712b5f85fcdf9ac0`, MERGE_HEAD `fb0fe823539f6d04850f6e34748c01f01f212e1f`. The candidate is uncommitted; no candidate ancestry is asserted.
-- Direct tree comparison, **not** a three-dot PR comparison.
-- 176 changed paths; 16,022 additions, 1,363 deletions.
-- Roles: 17 build/config, 21 docs, 10 fixture, 54 runtime, 74 test. Role describes the file, not its risk or assertion coverage.
-- Subsystems: 74 CLI/agent, 32 other, 70 p2. CLI/agent means paths under `packages/agent/` or `packages/coding-agent/`; shared root configuration counts as other.
+- Upstream: `v1.8.0`, `867444aa64f64a5dd69efe74a620530fa5fd37ea` (commit).
+- Candidate: `961e4ef56cec466dfe53b72a0cadc40f83189361` (**tree**, not a commit). Merge inputs: HEAD `89958431a3b391e7b615964bed2d3eef37473229`, MERGE_HEAD `867444aa64f64a5dd69efe74a620530fa5fd37ea`. No candidate ancestry is asserted.
+- Direct tree comparison, **not** a three-dot PR comparison: 177 paths, 16,125 additions, 1,420 deletions.
+- Roles: 17 build/config, 22 docs, 10 fixture, 54 runtime, 74 test. Role describes the file, not its risk or assertion coverage.
+- Subsystems: 74 CLI/agent, 33 other, 70 p2. CLI/agent means paths under `packages/agent/` or `packages/coding-agent/`; shared root configuration counts as other.
 - Shared files have multiple group IDs. A fixture-only edit does not imply a new production feature.
-- The two maintenance docs are included under DOCS at their **pre-refresh contents** (207 and 178 added lines). Only this refresh's edits are outside the snapshot. Counts deliberately do not describe the final index or a future merge commit; pinning the pre-doc tree avoids a self-referential hash.
+- Both maintenance docs are included under DOCS at their **pre-refresh** HEAD contents (227 and 206 added lines). Their current edits are excluded to avoid a self-referential hash.
 
-Historical baseline: `v1.6.0` / `faac585884ae2c013a6b1400f3e9e77f10b34bac` to fork commit `a19f56333e1f6f6e327991a6a693b9a07b32449a` (PR #17): 161 paths, 9,398 additions, 787 deletions; 17 build/config, 17 docs, 10 fixture, 49 runtime, 68 test; 60 CLI/agent, 32 other, 69 p2. The current set adds 17 paths (two maintenance docs, 14 newly inventoried PACKAGES paths, and p2 search), removes two Chord runtime paths now identical to upstream, and retains 159 paths. PACKAGES also shares the previously inventoried extension loader, so its feature spans 15 paths. These are path-set changes, not claims about test coverage or net feature growth.
+Previous comparison: `v1.7.0` / `fb0fe823539f6d04850f6e34748c01f01f212e1f` to tree `965742b57cb21c743588a1db73fe15a510477317`: 176 paths, 16,022 additions, 1,363 deletions. The extra p3 path (`apps/p3/docs/next.md`) lost one trailing blank line between the v1.7.0 pre-doc snapshot and its committed merge; it is not a new v1.8.0 feature. All 176 previous paths remain.
 
 Regenerate with:
 
 ```sh
-UPSTREAM=fb0fe823539f6d04850f6e34748c01f01f212e1f
-CANDIDATE_TREE=965742b57cb21c743588a1db73fe15a510477317
+UPSTREAM=867444aa64f64a5dd69efe74a620530fa5fd37ea
+CANDIDATE_TREE=961e4ef56cec466dfe53b72a0cadc40f83189361
 test "$(git cat-file -t "$CANDIDATE_TREE")" = tree
 git diff --no-renames --name-status "$UPSTREAM" "$CANDIDATE_TREE"
 git diff --no-renames --numstat "$UPSTREAM" "$CANDIDATE_TREE"
@@ -69,14 +67,14 @@ Group definitions, evidence limits and validation selections are in the maintena
 | A | `apps/p2/test/fixtures/diagnostic-hang.mjs` | HARNESS | fixture | 36 / 0 |
 | A | `apps/p2/test/p2/archived-session-changes.test.ts` | DISCORD | test | 122 / 0 |
 | A | `apps/p2/test/p2/browser-harness.test.ts` | HARNESS | test | 93 / 0 |
-| M | `apps/p2/test/p2/browser.ts` | HARNESS | fixture | 84 / 18 |
+| M | `apps/p2/test/p2/browser.ts` | HARNESS | fixture | 93 / 18 |
 | M | `apps/p2/test/p2/chat-mode.test.ts` | AUTH | test | 1 / 1 |
 | A | `apps/p2/test/p2/checked-pause.test.ts` | DISCORD | test | 182 / 0 |
-| M | `apps/p2/test/p2/dev.test.ts` | HARNESS | test | 14 / 4 |
+| M | `apps/p2/test/p2/dev.test.ts` | HARNESS | test | 28 / 32 |
 | M | `apps/p2/test/p2/devices.test.ts` | AUTH | test | 88 / 1 |
 | A | `apps/p2/test/p2/discord-confinement-contract.ts` | DISCORD | fixture | 31 / 0 |
 | A | `apps/p2/test/p2/discord-confinement-worker.ts` | DISCORD | fixture | 229 / 0 |
-| A | `apps/p2/test/p2/discord-confinement.test.ts` | DISCORD | test | 570 / 0 |
+| A | `apps/p2/test/p2/discord-confinement.test.ts` | DISCORD | test | 571 / 0 |
 | A | `apps/p2/test/p2/discord-lock.test.ts` | DISCORD | test | 440 / 0 |
 | A | `apps/p2/test/p2/discord-server.test.ts` | DISCORD | test | 336 / 0 |
 | A | `apps/p2/test/p2/discord-state.test.ts` | DISCORD | test | 143 / 0 |
@@ -85,7 +83,7 @@ Group definitions, evidence limits and validation selections are in the maintena
 | M | `apps/p2/test/p2/login-owners.test.ts` | AUTH | test | 1 / 1 |
 | M | `apps/p2/test/p2/mcp-sign-in.test.ts` | AUTH | test | 1 / 1 |
 | M | `apps/p2/test/p2/mcp.test.ts` | AUTH | test | 1 / 1 |
-| M | `apps/p2/test/p2/radius-fixture.ts` | RUNTIME | fixture | 13 / 2 |
+| M | `apps/p2/test/p2/radius-fixture.ts` | RUNTIME | fixture | 17 / 7 |
 | M | `apps/p2/test/p2/radius.test.ts` | HARNESS | test | 1 / 1 |
 | M | `apps/p2/test/p2/relocate.test.ts` | AUTH | test | 1 / 1 |
 | M | `apps/p2/test/p2/remote-login.test.ts` | AUTH | test | 5 / 1 |
@@ -93,7 +91,7 @@ Group definitions, evidence limits and validation selections are in the maintena
 | A | `apps/p2/test/p2/session-files.test.ts` | RUNTIME | test | 59 / 0 |
 | M | `apps/p2/test/p2/sharing.test.ts` | AUTH | test | 1 / 1 |
 | M | `apps/p2/test/p2/shell.test.ts` | AUTH | test | 1 / 1 |
-| M | `apps/p2/test/p2/terminal-service.test.ts` | RUNTIME | test | 63 / 2 |
+| M | `apps/p2/test/p2/terminal-service.test.ts` | RUNTIME | test | 61 / 2 |
 | M | `apps/p2/test/p2/terminal-tool.test.ts` | RUNTIME | test | 3 / 7 |
 | A | `apps/p2/test/p2/test-diagnose.test.mjs` | HARNESS | test | 106 / 0 |
 | M | `apps/p2/test/p2/test-host.test.ts` | AUTH | test | 1 / 1 |
@@ -108,8 +106,9 @@ Group definitions, evidence limits and validation selections are in the maintena
 | M | `apps/p2/test/p2/voice-ui.test.ts` | RUNTIME | test | 49 / 0 |
 | M | `apps/p2/test/p2/voice.test.ts` | AUTH, RUNTIME | test | 7 / 2 |
 | M | `apps/p3/docs/archive/base-inventory/base-inventory-sol.md` | COSMETIC | docs | 0 / 1 |
-| A | `docs/fork-maintenance.md` | DOCS | docs | 207 / 0 |
-| A | `docs/fork-patch-inventory.md` | DOCS | docs | 178 / 0 |
+| M | `apps/p3/docs/next.md` | COSMETIC | docs | 0 / 1 |
+| A | `docs/fork-maintenance.md` | DOCS | docs | 227 / 0 |
+| A | `docs/fork-patch-inventory.md` | DOCS | docs | 206 / 0 |
 | M | `package-lock.json` | BRAND | build/config | 2 / 1 |
 | M | `packages/agent/src/agent-loop.ts` | OWNER | runtime | 13 / 0 |
 | M | `packages/agent/src/agent.ts` | OWNER | runtime | 16 / 3 |
@@ -123,7 +122,7 @@ Group definitions, evidence limits and validation selections are in the maintena
 | M | `packages/ai/test/together-models.test.ts` | MODELS | test | 50 / 3 |
 | M | `packages/chord/test/node/app/files.test.ts` | CHORD | test | 14 / 1 |
 | M | `packages/chord/test/node/plugins/plugins.test.ts` | CHORD | test | 3 / 2 |
-| M | `packages/chord/test/node/plugins/watcher.test.ts` | CHORD | test | 2 / 1 |
+| M | `packages/chord/test/node/plugins/watcher.test.ts` | CHORD | test | 23 / 21 |
 | M | `packages/chord/test/node/web/styles.test.ts` | CHORD | test | 6 / 0 |
 | M | `packages/chord/test/surfaces/client.test.ts` | CHORD | test | 51 / 0 |
 | M | `packages/chord/vitest.config.ts` | CHORD | build/config | 2 / 0 |
@@ -142,7 +141,7 @@ Group definitions, evidence limits and validation selections are in the maintena
 | A | `packages/coding-agent/scripts/benchmark-doc-loading.mjs` | DOCS | build/config | 68 / 0 |
 | M | `packages/coding-agent/src/config.ts` | BRAND | runtime | 2 / 1 |
 | M | `packages/coding-agent/src/core/agent-session-runtime.ts` | OWNER | runtime | 36 / 0 |
-| M | `packages/coding-agent/src/core/agent-session.ts` | OWNER | runtime | 316 / 31 |
+| M | `packages/coding-agent/src/core/agent-session.ts` | OWNER | runtime | 324 / 34 |
 | M | `packages/coding-agent/src/core/cache-warmer.ts` | OWNER | runtime | 31 / 2 |
 | M | `packages/coding-agent/src/core/extensions/loader.ts` | OWNER, PACKAGES | runtime | 35 / 7 |
 | M | `packages/coding-agent/src/core/extensions/runner.ts` | OWNER, STATUS | runtime | 15 / 0 |

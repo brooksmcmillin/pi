@@ -482,7 +482,7 @@ export function serverCore(host: Host, info: ServerInfo, parts: ServerParts): Fa
 						}),
 				};
 			},
-			{ admit: grantBy((principal) => (isGuest(principal) ? ["grant"] : [])) },
+			{ admit: grantBy((principal) => (isGuest(principal) ? ["guest"] : [])) },
 		);
 	});
 }

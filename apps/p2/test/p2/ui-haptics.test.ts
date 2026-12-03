@@ -59,7 +59,7 @@ describe("haptics", { skip: !browserTests }, () => {
 		})()`);
 		await browser.click("button[aria-label=Send]");
 		const chat = await holdWith(fixture.browser(), Chat, { session, conversation: 1 }, ...CHAT_PARTICIPANT);
-		await until(chat.view, (view) => !live(view)?.run && JSON.stringify(view).includes("Echo: codemode"), 30_000);
+		await until(chat.view, (view) => !live(view)?.run && JSON.stringify(view).includes("Echo: codemode"));
 		chat.release();
 		await browser.wait("document.querySelector('[data-testid=activity][data-state=done]')");
 		// Run completion precedes the drum's animation and its detent effects.

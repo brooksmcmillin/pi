@@ -119,14 +119,12 @@ test(
 		t.after(async () => {
 			await view.close();
 			let host: Socket | undefined;
-			await poll(
-				async () => {
-					host = await connectRunningTerminalHost(directory);
-					return Boolean(host);
-				},
-				10_000,
-				"started terminal host",
-			);
+			const deadline = AbortSignal.timeout(10_000);
+			await poll(async () => {
+				deadline.throwIfAborted();
+				host = await connectRunningTerminalHost(directory);
+				return Boolean(host);
+			}, "started terminal host");
 			const closed = once(host!, "close");
 			host!.resume();
 			host!.write(encodeFrame({ type: "shutdown" }));
