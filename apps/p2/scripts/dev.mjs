@@ -2,19 +2,15 @@ import { fork } from "node:child_process";
 import { mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { clearStaleLock } from "@earendil-works/chord/workers/child";
 import { serveDevChannel } from "../src/hosts/dev-channel.ts";
 import { DevWorkerOwner } from "../src/hosts/dev-workers.ts";
 import { capturePublishedLogs } from "../src/runtime/logs.ts";
-import { serverLockName } from "../src/runtime/process-lock.ts";
 
 // Source saves never restart this process or its child. The private channel/SIGUSR2 request explicit restarts.
 const root = process.cwd();
 const requestedDir = process.env.P2_DATA_DIR ?? join(homedir(), ".pi", "p2");
 mkdirSync(requestedDir, { recursive: true, mode: 0o700 });
 const dataDir = realpathSync(requestedDir);
-const lock = serverLockName(dataDir);
 capturePublishedLogs("dev", dataDir);
 const resume = JSON.parse(process.env.P2_DEV_RESUME ?? "[]");
 if (!Array.isArray(resume) || !resume.every((id) => typeof id === "string")) throw new Error("Invalid dev resume list");
@@ -25,16 +21,16 @@ const pending = new Map();
 let next = 0;
 let child;
 let ready;
-let frozenChild;
-let busy = false;
+// One reload at a time, none during a restart. A restart is always taken: it replaces a server that never answers.
+let reloading = false;
+let restarting = 0;
+// The newest restart's number: an older one whose stop ended after a newer one began starts nothing.
+let restarts = 0;
 let closing = false;
 let stopping;
-let lockCleared = Promise.resolve();
 
 function start() {
 	stopping = undefined;
-	frozenChild = undefined;
-	let heldLock = false;
 	const current = fork(resolve(root, "src/hosts/server.ts"), [], {
 		cwd: root,
 		serialization: "advanced",
@@ -51,23 +47,19 @@ function start() {
 	});
 	child = current;
 	workers = new DevWorkerOwner(current);
-	// Settles with the server's `dev-ready` or its exit, however late: a command waits for it 30 s at most
-	// (`readyWithin`), and one that gave up leaves the next to find it ready (a slow start on a loaded machine used to
-	// refuse every later command; ERNDL-1412).
+	// Settles with the server's `dev-ready` or its exit, however late: a command waits for it without a deadline (a slow
+	// start on a loaded machine or a phone is no failure; ERNDL-1412), and a restart ends a server that never says it.
 	ready = new Promise((resolve, reject) => {
 		current.on("message", (message) => {
 			if (child !== current || !message || typeof message !== "object") return;
-			if (message.type === "dev-ready") {
-				heldLock = message.lock === lock;
-				resolve();
-			}
+			if (message.type === "dev-ready") resolve();
 			if (message.type === "dev-result") {
 				const request = pending.get(message.id);
 				pending.delete(message.id);
 				request?.resolve(message.result);
 			}
 			if (
-				current !== frozenChild &&
+				!stopping &&
 				!closing &&
 				message.type === "dev-worker" &&
 				typeof message.sessionId === "string" &&
@@ -92,31 +84,16 @@ function start() {
 			);
 			reject(error);
 			if (child === current) child = undefined;
-			// Only a ready child confirmed this lock. A failed start may have found someone else's stale socket.
-			if (heldLock && signal) {
-				lockCleared = clearStaleLock(lock, BACKGROUND_CONTEXT);
-				void lockCleared.catch((error) => console.error(`p2 dev: cannot clear server lock: ${error.message}`));
-			}
 			for (const request of pending.values()) request.reject(error);
 			pending.clear();
 			// No crash/save retry: the owner controls when another process starts.
 		});
 	});
 	void ready.catch(() => {});
-	return readyWithin();
-}
-
-/** The current server's readiness, waited for 30 s at most: past that this wait gives up, the server's start goes on. */
-function readyWithin() {
-	let timeout;
-	const late = new Promise((_resolve, reject) => {
-		timeout = setTimeout(() => reject(new Error("Dev server did not become ready within 30 seconds")), 30_000);
-	});
-	return Promise.race([ready, late]).finally(() => clearTimeout(timeout));
 }
 
 function stop() {
-	// Restart and shutdown can race; neither may signal twice, clear twice, or release dev-control mid-cleanup.
+	// Restart and shutdown can race; neither may signal twice or release dev-control mid-cleanup.
 	stopping ??= stopGeneration();
 	return stopping;
 }
@@ -137,82 +114,78 @@ async function stopGeneration() {
 	// The backend may have died before a launch was ever reported running. Only its owner's exits are a barrier.
 	await workers.stop();
 	workerGenerations.clear();
-	await lockCleared;
 }
 
 async function execute(command) {
-	if (closing || busy) {
-		const result = {
-			ok: false,
-			message: "Dev command refused: another command is running or the supervisor is closing",
-		};
-		console.error(`p2 dev: ${result.message}`);
-		child?.send({ type: "dev-notice", result });
-		return result;
-	}
-	busy = true;
+	if (closing) return refused("Dev command refused: the supervisor is closing");
+	if (command.action === "restart") return restart();
+	if (!child) return refused("Reload refused: Dev server is not running; request --restart after fixing the source");
+	if (reloading || restarting > 0 || stopping) return refused("Dev command refused: another command is running");
+	reloading = true;
 	try {
-		if (command.action === "restart") {
-			frozenChild = child;
-			child?.send({ type: "dev-notice", result: { ok: true, message: "Restarting server" } });
-			console.log(`p2 dev: restarting backend; preserving ${running.size} running workers`);
-			// Bound this command's wait, not teardown itself: shutdown and a later restart join the same exits.
-			let timer;
-			try {
-				await Promise.race([
-					stop(),
-					new Promise((_, reject) => {
-						timer = setTimeout(() => reject(new Error("Dev generation did not stop within 20 seconds")), 20_000);
-					}),
-				]);
-			} finally {
-				clearTimeout(timer);
-			}
-			if (closing) throw new Error("The dev supervisor is closing");
-			await start();
-			const result = { ok: true, message: "Restarted server" };
-			child?.send({ type: "dev-notice", result });
-			console.log(`p2 dev: ${result.message}`);
-			return result;
-		}
-		if (!child) throw new Error("Dev server is not running; request --restart after fixing the source");
-		await readyWithin();
+		await ready;
 		const current = child;
+		// Answered with its result, or rejected by the server's exit (a restart meanwhile): no deadline.
 		return await new Promise((resolve, reject) => {
 			const id = ++next;
-			const timeout = setTimeout(() => {
-				pending.delete(id);
-				reject(new Error("Dev reload timed out"));
-			}, 110_000);
-			pending.set(id, {
-				resolve: (result) => {
-					clearTimeout(timeout);
-					resolve(result);
-				},
-				reject: (error) => {
-					clearTimeout(timeout);
-					reject(error);
-				},
-			});
+			pending.set(id, { resolve, reject });
 			current.send({ type: "dev-command", id, command }, (error) => {
 				if (error) {
 					pending.delete(id);
-					clearTimeout(timeout);
 					reject(error);
 				}
 			});
 		});
 	} catch (error) {
-		const result = {
-			ok: false,
-			message: `${command.action === "restart" ? "Restart" : "Reload"} refused: ${error.message}`,
-		};
-		console.error(`p2 dev: ${result.message}`);
-		child?.send({ type: "dev-notice", result });
-		return result;
+		return refused(`Reload refused: ${error.message}`);
 	} finally {
-		busy = false;
+		reloading = false;
 	}
+}
+
+/**
+ * Replaces the server, keeping its running workers: taken whatever runs, a waiting command ends with the old server's
+ * exit, an older restart starts nothing. Answers once the new server is ready, or with its exit.
+ */
+async function restart() {
+	const restart = ++restarts;
+	restarting++;
+	try {
+		child?.send({ type: "dev-notice", result: { ok: true, message: "Restarting server" } });
+		console.log(`p2 dev: restarting backend; preserving ${running.size} running workers`);
+		// Bound this command's wait, not teardown itself: shutdown and a later restart join the same exits.
+		let timer;
+		try {
+			await Promise.race([
+				stop(),
+				new Promise((_, reject) => {
+					timer = setTimeout(() => reject(new Error("Dev generation did not stop within 20 seconds")), 20_000);
+				}),
+			]);
+		} finally {
+			clearTimeout(timer);
+		}
+		if (closing) throw new Error("The dev supervisor is closing");
+		if (restart !== restarts) throw new Error("A newer restart replaced it");
+		start();
+		await ready;
+		const result = { ok: true, message: "Restarted server" };
+		child?.send({ type: "dev-notice", result });
+		console.log(`p2 dev: ${result.message}`);
+		return result;
+	} catch (error) {
+		return refused(`Restart refused: ${error.message}`);
+	} finally {
+		restarting--;
+	}
+}
+
+/** A command's refusal, logged and told to the server's page. */
+function refused(message) {
+	const result = { ok: false, message };
+	console.error(`p2 dev: ${message}`);
+	child?.send({ type: "dev-notice", result });
+	return result;
 }
 
 const closeChannel = await serveDevChannel(dataDir, execute);
@@ -225,4 +198,5 @@ async function close() {
 for (const signal of ["SIGTERM", "SIGINT"]) process.on(signal, () => void close());
 process.on("SIGUSR2", () => void execute({ action: "restart" }));
 console.log(`p2 dev supervisor: ${process.pid} (explicit reload/restart controls; no automatic restarts)`);
-void start().catch((error) => console.error(`p2 dev: ${error.message}`));
+start();
+ready.catch((error) => console.error(`p2 dev: ${error.message}`));
