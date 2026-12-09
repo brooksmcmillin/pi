@@ -27,6 +27,32 @@ import {
 	webAssets,
 } from "./helpers.ts";
 
+/** `npm run reload -- <args>` in `project` against the supervisor of `dataDir`: its exit code and output. */
+function reloadCli(project: string, dataDir: string, args: string[] = []): Promise<{ code: number; output: string }> {
+	return new Promise((resolve, reject) => {
+		const command = spawn("npm", ["run", "reload", "--", ...args], {
+			cwd: project,
+			env: { ...process.env, P2_DATA_DIR: dataDir },
+			stdio: ["ignore", "pipe", "pipe"],
+		});
+		let output = "";
+		command.stdout.on("data", (chunk: Buffer) => {
+			output += chunk.toString();
+		});
+		command.stderr.on("data", (chunk: Buffer) => {
+			output += chunk.toString();
+		});
+		command.on("error", reject);
+		command.on("close", (code) => resolve({ code: code ?? 1, output }));
+	});
+}
+
+/** `text` with its one `from` replaced by `to`: a patch of a copied source file whose target moved fails the case. */
+function patched(text: string, from: string, to: string): string {
+	assert.equal(text.split(from).length, 2, `the patched file has one ${JSON.stringify(from)}`);
+	return text.replace(from, to);
+}
+
 /** Local owner sessions of a dev server by port (each restart listens on a new one), signed in on first use. */
 function localOwners(dataDir: string): (port: number) => Promise<LocalOwner> {
 	const owners = new Map<number, Promise<LocalOwner>>();
@@ -219,23 +245,7 @@ test(
 					body: JSON.stringify(command),
 				});
 			};
-			const cli = (args: string[] = []): Promise<{ code: number; output: string }> =>
-				new Promise((resolve, reject) => {
-					const command = spawn("npm", ["run", "reload", "--", ...args], {
-						cwd: project,
-						env: { ...process.env, P2_DATA_DIR: join(directory, "data") },
-						stdio: ["ignore", "pipe", "pipe"],
-					});
-					let output = "";
-					command.stdout.on("data", (chunk: Buffer) => {
-						output += chunk.toString();
-					});
-					command.stderr.on("data", (chunk: Buffer) => {
-						output += chunk.toString();
-					});
-					command.on("error", reject);
-					command.on("close", (code) => resolve({ code: code ?? 1, output }));
-				});
+			const cli = (args: string[] = []) => reloadCli(project, join(directory, "data"), args);
 			assert.equal((await stat(join(directory, "data/dev.sock"))).mode & 0o777, 0o600);
 			// New/unloaded files do not count, and a loaded runtime edit disappears on exact-content revert.
 			assert.equal((await devState()).restartNeeded, false);
@@ -642,7 +652,7 @@ test(
 	},
 );
 
-test("a forced dev restart reaps locked workers before resuming their stores", DEV_CASE, async (t) => {
+test("forced restarts reap locked workers before resuming their stores and end a hung reload", DEV_CASE, async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), "p2-dev-forced-restart-"));
 	const project = join(directory, "apps/p2");
 	const dataDir = join(directory, "data");
@@ -651,11 +661,29 @@ test("a forced dev restart reaps locked workers before resuming their stores", D
 		await cp(new URL(`../../${name}`, import.meta.url), join(project, name), { recursive: true });
 	for (const name of ["package.json", "tsconfig.json"])
 		await copyFile(new URL(`../../${name}`, import.meta.url), join(project, name));
-	await copyFile(new URL("../../scripts/dev.mjs", import.meta.url), join(project, "scripts/dev.mjs"));
+	for (const script of ["dev.mjs", "reload.mjs"])
+		await copyFile(new URL(`../../scripts/${script}`, import.meta.url), join(project, "scripts", script));
 	await symlink(new URL("../../node_modules", import.meta.url).pathname, join(project, "node_modules"));
 	for (const name of ["packages", "node_modules", "tsconfig.json", "tsconfig.base.json"])
 		await symlink(new URL(`../../../../${name}`, import.meta.url).pathname, join(directory, name));
 
+	// Shorten only the first restart's wait so it expires before the supervisor kills the stopped server.
+	const supervisor = join(project, "scripts/dev.mjs");
+	await writeFile(
+		supervisor,
+		`let teardownWaits = 0;\n${patched(await readFile(supervisor, "utf8"), "20_000", "++teardownWaits === 1 ? 1 : 20_000")}`,
+	);
+	// A reload the replacement server accepts but never answers: its next restart must end the command.
+	const serverEntry = join(project, "src/hosts/server.ts");
+	const executeReload = "result = await execute(parseDevCommand(message.command));";
+	await writeFile(
+		serverEntry,
+		patched(
+			`import { existsSync as testExists, rmSync as testRm } from "node:fs";\n${await readFile(serverEntry, "utf8")}`,
+			executeReload,
+			`if (testExists(join(dataDir, "test-hang-reload"))) { testRm(join(dataDir, "test-hang-reload")); await new Promise<void>(() => {}); }\n${executeReload}`,
+		),
+	);
 	const probeDirectory = join(project, "plugins/dev-probe");
 	await mkdir(join(probeDirectory, "nested"), { recursive: true });
 	await pluginPackage(probeDirectory);
@@ -733,6 +761,10 @@ test("a forced dev restart reaps locked workers before resuming their stores", D
 		// Neither process can run shutdown hooks or handle IPC disconnect while stopped. Only a forced kill ends it.
 		process.kill(serverPid, "SIGSTOP");
 		process.kill(oldPid, "SIGSTOP");
+		const timedOut = await sendDevCommand(dataDir, { action: "restart" });
+		assert.equal(timedOut.ok, false);
+		assert.match(timedOut.message, /did not stop within 20 seconds/);
+		assert.equal(ports().length, 1, "timing out does not start a replacement");
 		const restarted = await sendDevCommand(dataDir, { action: "restart" });
 		assert.throws(() => process.kill(serverPid, 0), { code: "ESRCH" }, "the supervisor forced the old server out");
 		assert.equal(restarted.ok, true, restarted.message);
@@ -748,6 +780,21 @@ test("a forced dev restart reaps locked workers before resuming their stores", D
 		);
 		assert.equal(view?.entries.filter((entry) => entry.kind === "p2.input").length, 1);
 		assert.doesNotMatch(log, /cannot resume .*locked/);
+
+		// A reload has no deadline, but a restart is always taken and ends it.
+		await writeFile(join(dataDir, "test-hang-reload"), "hang once");
+		const hung = reloadCli(project, dataDir);
+		await poll(
+			async () => !(await stat(join(dataDir, "test-hang-reload")).catch(() => undefined)),
+			"the reload sent",
+		);
+		const afterHang = await reloadCli(project, dataDir, ["--restart"]);
+		assert.equal(afterHang.code, 0, afterHang.output);
+		assert.match(afterHang.output, /Restarted server/);
+		const ended = await hung;
+		assert.equal(ended.code, 1);
+		assert.match(ended.output, /Reload refused: Dev server exited/);
+		await poll(() => ports().length === 3, "the restart's server");
 	} catch (error) {
 		console.error(log);
 		throw error;

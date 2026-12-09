@@ -1,4 +1,4 @@
-// Aliases name one server/migration lock; only the ready child's supervisor recovers it after a signal exit.
+// Aliases name one server/migration lock; the kernel releases it when its holder exits.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -7,8 +7,6 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { type TestContext, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { clearStaleLock } from "@earendil-works/chord/workers/child";
 import { migrateData } from "../../scripts/migrate-data.ts";
 import { sendDevCommand } from "../../src/hosts/dev-channel.ts";
 import { startServer } from "../../src/hosts/server.ts";
@@ -140,7 +138,6 @@ async function supervisor(t: TestContext, readiness: "ready" | "starting") {
 	t.after(async () => {
 		if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
 		await closed;
-		await clearStaleLock(lock, BACKGROUND_CONTEXT);
 		await rm(root, { recursive: true, force: true });
 	});
 	await poll(() => {
@@ -151,7 +148,7 @@ async function supervisor(t: TestContext, readiness: "ready" | "starting") {
 	return { dir, lock, child, closed, serverPid, log: () => log };
 }
 
-test("restart racing shutdown signals the ready child once, clears its lock, and starts no replacement", async (t) => {
+test("restart racing shutdown signals the ready child once, leaves its lock free, and starts no replacement", async (t) => {
 	const f = await supervisor(t, "ready");
 	f.child.kill("SIGUSR2");
 	await poll(() => f.log().includes("server TERM"), "restart signalled the server");
@@ -164,21 +161,24 @@ test("restart racing shutdown signals the ready child once, clears its lock, and
 	await (await takeProcessLock(f.lock, 1000))();
 });
 
-test(
-	"a server killed before readiness leaves its socket for manual recovery",
-	{ skip: ["linux", "android", "win32"].includes(process.platform) },
-	async (t) => {
-		const f = await supervisor(t, "starting");
-		process.kill(f.serverPid, "SIGKILL");
+test("a server killed before readiness frees its lock without disturbing the next holder", async (t) => {
+	const f = await supervisor(t, "starting");
+	await assert.rejects(
+		takeProcessLock(f.lock, 1000).then((unlock) => unlock()),
+		/held by another process/,
+	);
+	process.kill(f.serverPid, "SIGKILL");
+	const oldSpelling = await realpath(f.dir);
+	const unlock = await takeProcessLock(f.lock, 1000);
+	try {
 		f.child.kill("SIGTERM");
 		assert.deepEqual(await f.closed, [0, null], f.log());
-		await assert.rejects(takeProcessLock(f.lock, 1000), /held by another process/);
-		// Move the directory and leave an alias at its old spelling. A migration must now refuse the same stale
-		// socket as a legacy spelling, even though its new canonical lock is free.
-		const oldSpelling = await realpath(f.dir);
+		// After the move the canonical name is free, but the next holder still owns the old spelling.
 		await rename(oldSpelling, `${oldSpelling}-moved`);
 		await symlink(`${oldSpelling}-moved`, oldSpelling);
 		await assert.rejects(migrateData({ dataDir: oldSpelling, dryRun: false }), /stop it first/);
-		assert.equal(await clearStaleLock(f.lock, BACKGROUND_CONTEXT), true);
-	},
-);
+	} finally {
+		await unlock();
+	}
+	assert.equal((await migrateData({ dataDir: oldSpelling, dryRun: false })).server, "absent");
+});
