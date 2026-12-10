@@ -121,6 +121,21 @@ export function devWorkerFork(): WorkerFork {
 	};
 }
 
+/** Bound the restart caller's wait, not teardown itself: shutdown and later restarts join the same exits. */
+export async function waitForRestartTeardown(stopped: Promise<void>): Promise<void> {
+	let timer: NodeJS.Timeout | undefined;
+	try {
+		await Promise.race([
+			stopped,
+			new Promise<never>((_, reject) => {
+				timer = setTimeout(() => reject(new Error("Dev generation did not stop within 20 seconds")), 20_000);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 /** All actual worker children of one backend generation, from fork until their exact exit (not IPC disconnect). */
 export class DevWorkerOwner {
 	readonly #backend: ChildProcess;
