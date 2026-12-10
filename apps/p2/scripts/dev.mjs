@@ -3,7 +3,7 @@ import { mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { serveDevChannel } from "../src/hosts/dev-channel.ts";
-import { DevWorkerOwner } from "../src/hosts/dev-workers.ts";
+import { DevWorkerOwner, waitForRestartTeardown } from "../src/hosts/dev-workers.ts";
 import { capturePublishedLogs } from "../src/runtime/logs.ts";
 
 // Source saves never restart this process or its child. The private channel/SIGUSR2 request explicit restarts.
@@ -153,18 +153,7 @@ async function restart() {
 	try {
 		child?.send({ type: "dev-notice", result: { ok: true, message: "Restarting server" } });
 		console.log(`p2 dev: restarting backend; preserving ${running.size} running workers`);
-		// Bound this command's wait, not teardown itself: shutdown and a later restart join the same exits.
-		let timer;
-		try {
-			await Promise.race([
-				stop(),
-				new Promise((_, reject) => {
-					timer = setTimeout(() => reject(new Error("Dev generation did not stop within 20 seconds")), 20_000);
-				}),
-			]);
-		} finally {
-			clearTimeout(timer);
-		}
+		await waitForRestartTeardown(stop());
 		if (closing) throw new Error("The dev supervisor is closing");
 		if (restart !== restarts) throw new Error("A newer restart replaced it");
 		start();

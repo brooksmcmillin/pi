@@ -668,10 +668,10 @@ test("forced restarts reap locked workers before resuming their stores and end a
 		await symlink(new URL(`../../../../${name}`, import.meta.url).pathname, join(directory, name));
 
 	// Shorten only the first restart's wait so it expires before the supervisor kills the stopped server.
-	const supervisor = join(project, "scripts/dev.mjs");
+	const workerOwner = join(project, "src/hosts/dev-workers.ts");
 	await writeFile(
-		supervisor,
-		`let teardownWaits = 0;\n${patched(await readFile(supervisor, "utf8"), "20_000", "++teardownWaits === 1 ? 1 : 20_000")}`,
+		workerOwner,
+		`let teardownWaits = 0;\n${patched(await readFile(workerOwner, "utf8"), "20_000", "++teardownWaits === 1 ? 1 : 20_000")}`,
 	);
 	// A reload the replacement server accepts but never answers: its next restart must end the command.
 	const serverEntry = join(project, "src/hosts/server.ts");
