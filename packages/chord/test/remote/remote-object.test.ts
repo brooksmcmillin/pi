@@ -76,6 +76,11 @@ import {
 /** A counter document of the remote types defined in tests. */
 const Counter = defineDocument("counter", { schema: obj({ n: int() }), version: 1, initial: () => ({ n: 0 }) });
 
+/** Only this synchronous frame sees the source; a suspended test frame must not keep the GC target alive. */
+function weakSource(member: unknown) {
+	return new WeakRef(resolveWatchable(member)!);
+}
+
 forEachCodec(() => {
 	describe("a hold over the parent link", () => {
 		it("reject a broken failure at once", async () => {
@@ -536,7 +541,7 @@ forEachCodec(() => {
 			const { notes, refs } = await (async () => {
 				const made = remoteObjects.length;
 				const notes = await client.get(Notes, { session: "S1" }, context);
-				const refs: WeakRef<object>[] = [new WeakRef(resolveWatchable(notes.notes)!), ...remoteObjects.slice(made)];
+				const refs: WeakRef<object>[] = [weakSource(notes.notes), ...remoteObjects.slice(made)];
 				expect(refs).toHaveLength(2);
 				notes.release();
 				await transported();
@@ -578,7 +583,7 @@ forEachCodec(() => {
 			const refs = await (async () => {
 				const made = remoteObjects.length;
 				const halves = await client.get(Halves, {}, context);
-				const refs: WeakRef<object>[] = [new WeakRef(resolveWatchable(halves.half)!), ...remoteObjects.slice(made)];
+				const refs: WeakRef<object>[] = [weakSource(halves.half), ...remoteObjects.slice(made)];
 				(await halves.half.watch(context)).start(async (call) => {
 					if (call.kind === "failed") kept.push(call.error);
 				});
@@ -636,7 +641,7 @@ forEachCodec(() => {
 				const got = client.get(Notes, { session: "S1" }, context);
 				const hold = await bindNext(peer, [{ text: "a" }]);
 				const notes = await got;
-				const source = new WeakRef(resolveWatchable(notes.notes)!);
+				const source = weakSource(notes.notes);
 				const error = { kind: "chord", error: { code: "forbidden", message: "no access" } } as const;
 				peer.send({ kind: "failed", hold, cause: { kind: "denied", error } });
 				await delivered();
@@ -2398,7 +2403,7 @@ describe('references sharing one wire hold (decision "References share one wire 
 				const call = rejection(a.wait(context));
 				(await a.count.watch(context)).start(async () => {});
 				await transported();
-				const refs = [new WeakRef(a), new WeakRef(resolveWatchable(a.count)!)];
+				const refs = [new WeakRef(a), weakSource(a.count)];
 				a.release();
 				await call;
 				return refs;
@@ -2427,7 +2432,7 @@ describe('references sharing one wire hold (decision "References share one wire 
 				const a = client.hold(Panel, {}, context) as unknown as Reference<typeof Panel>;
 				expect(await opened(a.x)).toEqual({ rejected: "x threw" });
 				const queued = [rejection(a.poke!("A1", context)), rejection(a.poke!("A2", context))];
-				const refs = [new WeakRef(a), new WeakRef(resolveWatchable(a.x)!)];
+				const refs = [new WeakRef(a), weakSource(a.x)];
 				a.release();
 				await Promise.all(queued);
 				return refs;

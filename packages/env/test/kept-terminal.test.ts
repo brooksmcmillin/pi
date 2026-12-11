@@ -283,7 +283,11 @@ describe.skipIf(process.platform === "win32")("kept terminals", () => {
 			async () => alive(Number(job)) || alive(terminal.pid),
 			(running) => !running,
 		);
-		expect(await listTerminals(connection, "s")).toEqual([]);
+		// The holder removes its files after attachments receive the exit.
+		await until(
+			() => listTerminals(connection, "s"),
+			(terminals) => terminals.length === 0,
+		);
 	}, 20_000);
 
 	it("keeps scopes apart", async () => {
