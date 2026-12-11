@@ -6,6 +6,8 @@
 
 - Fixed Fireworks tests referencing a removed catalog model, preserving budget-thinking, unsigned-thinking replay, and mid-conversation system-message capability coverage.
 
+## [1.9.1] - 2026-12-10
+
 ## [1.9.0] - 2026-12-09
 
 ### Added
