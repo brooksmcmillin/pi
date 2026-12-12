@@ -1030,6 +1030,19 @@ export function redirectGitRevisionPath(
 	if (directOnly) return select(path, logical);
 
 	const root = canonicalizePath(logical);
+	const canonicalActive = canonicalizePath(active);
+	const startsInActive = path === active || path.startsWith(`${active}${sep}`);
+	// Reaching the same selected path through a storage alias (e.g. /var -> /private/var)
+	// is not a revision change. Keep walking so resource symlinks in the suffix are checked.
+	function activeSpelling(candidate: string): string {
+		if (
+			canonicalActive !== active &&
+			(candidate === canonicalActive || candidate.startsWith(`${canonicalActive}${sep}`))
+		) {
+			return active + candidate.slice(canonicalActive.length);
+		}
+		return candidate;
+	}
 	const maxHops = 40;
 
 	function readLinkTarget(component: string): string | undefined {
@@ -1047,7 +1060,7 @@ export function redirectGitRevisionPath(
 				let hops = 0;
 				while (pending.length > 0) {
 					const selected = select(parent, logical) ?? select(parent, root);
-					const retained = selected !== undefined && (selected !== parent || logical === active);
+					const retained = selected !== undefined && (selected !== activeSpelling(parent) || logical === active);
 					const part = pending.shift();
 					if (!part || part === ".") continue;
 					if (part === "..") {
@@ -1082,8 +1095,9 @@ export function redirectGitRevisionPath(
 	// Check the checkout at each hop before following links inside its retained revision.
 	for (let hop = 0; hop <= maxHops && !seen.has(candidate); hop++) {
 		seen.add(candidate);
+		const spelling = startsInActive ? activeSpelling(candidate) : candidate;
 		const selected = select(candidate, logical) ?? select(candidate, root);
-		if (selected !== undefined && (selected !== candidate || logical === active)) {
+		if (selected !== undefined && (selected !== spelling || logical === active)) {
 			onBoundary?.(hop);
 			return selected;
 		}
@@ -1099,7 +1113,7 @@ export function redirectGitRevisionPath(
 					const directory = realpathSync.native(prefix);
 					if (directory !== prefix) {
 						const match = select(join(directory, candidate.slice(prefix.length)), root);
-						if (match !== undefined && match !== candidate) {
+						if (match !== undefined && match !== spelling) {
 							onBoundary?.(hop);
 							return match;
 						}
@@ -1124,8 +1138,8 @@ export function redirectGitRevisionPath(
 		if (hop === maxHops) break;
 		if (next === undefined) {
 			const canonical = select(canonicalizePath(candidate), root);
-			if (canonical !== undefined && canonical !== candidate) onBoundary?.(hop);
-			return canonical === candidate ? undefined : canonical;
+			if (canonical !== undefined && canonical !== spelling) onBoundary?.(hop);
+			return canonical === spelling ? undefined : canonical;
 		}
 		candidate = next;
 	}

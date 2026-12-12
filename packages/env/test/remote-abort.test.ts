@@ -118,9 +118,16 @@ describe("RemoteExecutionEnv.exec on a host that does not answer", () => {
 
 	it("ends file operations waiting for the connection when aborted", async () => {
 		const connection = connect(NEVER_READY);
+		const controller = new AbortController();
+		const read = environment(connection).readTextFile(
+			"/etc/hostname",
+			withAbortSignal(controller.signal, BACKGROUND_CONTEXT),
+		);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		// Bound abort latency, not process startup or the runner's scheduling of the abort.
 		const started = Date.now();
-		const context = withAbortSignal(abortAfter(100), BACKGROUND_CONTEXT);
-		const result = await environment(connection).readTextFile("/etc/hostname", context);
+		controller.abort();
+		const result = await read;
 		expect(result.ok ? undefined : result.error.code).toBe("aborted");
 		expect(Date.now() - started).toBeLessThan(1000);
 	});

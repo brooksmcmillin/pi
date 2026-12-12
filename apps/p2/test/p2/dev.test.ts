@@ -247,6 +247,8 @@ test(
 			};
 			const cli = (args: string[] = []) => reloadCli(project, join(directory, "data"), args);
 			assert.equal((await stat(join(directory, "data/dev.sock"))).mode & 0o777, 0o600);
+			// The background web build also reads principals.ts. Establish its baseline before editing the file.
+			await webAssets(port, await local(port));
 			// New/unloaded files do not count, and a loaded runtime edit disappears on exact-content revert.
 			assert.equal((await devState()).restartNeeded, false);
 			await writeFile(join(project, "src/hosts/unloaded-dev-fixture.ts"), "export const unused = true;");

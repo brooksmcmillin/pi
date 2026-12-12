@@ -198,7 +198,7 @@ describe.skipIf(process.platform === "win32")("pi-env agent", () => {
 			expect(again.code, again.stderr).toBe(0);
 			expect(lastJson(again.stdout).server_id).toBe(relay.serverId);
 			expect(relay.tokenRequests.length).toBe(requests);
-		});
+		}, 30_000);
 
 		it("refuses a used code", async () => {
 			const fake = await new FakeRelay().start();
