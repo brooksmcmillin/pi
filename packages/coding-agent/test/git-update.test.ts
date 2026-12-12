@@ -1821,6 +1821,30 @@ describe("DefaultPackageManager git update", () => {
 		},
 	);
 
+	it.skipIf(process.platform === "win32")("follows selected resource links under a symlinked storage parent", () => {
+		const storage = join(tempDir, "storage");
+		symlinkSync(agentDir, storage, "dir");
+		const logical = join(storage, "extension");
+		const active = join(storage, `.pi-revision-${"a".repeat(64)}-Ab1234`);
+		mkdirSync(logical);
+		mkdirSync(join(active, "prompts"), { recursive: true });
+		writeFileSync(join(logical, "note.md"), "Retained");
+		writeFileSync(join(active, "note.md"), "Selected");
+		const revisions = new Map([[logical, active]]);
+		const retainedLink = join(active, "prompts", "retained.md");
+		symlinkSync(join(logical, "note.md"), retainedLink);
+		expect(DefaultPackageManager.selectGitResourcePath(retainedLink, revisions)).toBe(join(active, "note.md"));
+
+		const localLink = join(active, "prompts", "local.md");
+		symlinkSync("../note.md", localLink);
+		expect(DefaultPackageManager.selectGitResourcePath(localLink, revisions)).toBe(localLink);
+
+		const outsideLink = join(active, "prompts", "outside.md");
+		writeFileSync(join(storage, "outside.md"), "External");
+		symlinkSync("../../outside.md", outsideLink);
+		expect(DefaultPackageManager.selectGitResourcePath(outsideLink, revisions)).toBe(outsideLink);
+	});
+
 	it.skipIf(process.platform === "win32")("warns when a prompt alias leaves a retained checkout", async () => {
 		setupRemoteAndInstall();
 		createCommit(remoteDir, "note.md", "Selected prompt", "Add prompt");

@@ -11,6 +11,10 @@
 
 - Harness documentation guidance now permits targeted API/topic and example reads, retains relevant safety and cross-reference requirements, and reuses unchanged documentation coverage instead of requiring full manuals by default. See the [local selection comparison](docs/doc-loading-benchmark.md).
 
+### Fixed
+
+- Fixed Git package resources loading from an older checkout when the selected checkout is under a symlinked directory, such as `/var` on macOS.
+
 ## [1.10.0] - 2026-12-11
 
 ### New Features

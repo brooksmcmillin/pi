@@ -37,7 +37,7 @@ jobs:
             npm run build
             exit
           fi
-          node scripts/update-model-catalog-pin.mjs --hydrate
+          node scripts/hydrate-release-model-data.mjs
           npm run build:offline
 
       # Previews are published for main, release tags and PRs from branches of this repo only (see preview-packages.yml).

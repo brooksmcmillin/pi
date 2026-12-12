@@ -1,6 +1,7 @@
 name: Nix
 
-# The flake builds with the model catalog revision pinned in
+# This fork builds with the pi-ai release tarball pinned in nix/release-model-data.json.
+# Only upstream refreshes its pi.dev model catalog revision pinned in
 # nix/model-catalog.json. This workflow keeps that pin usable independently of
 # releases: after pi.dev publishes a catalog from main, it replaces the pin with
 # the newest catalog only if the current one no longer hydrates main (for
@@ -29,6 +30,8 @@ on:
       - 'packages/coding-agent/install-lock/**'
       - 'packages/ai/scripts/hydrate-model-catalog.ts'
       - 'scripts/update-model-catalog-pin.mjs'
+      - 'scripts/hydrate-release-model-data.mjs'
+      - 'packages/ai/scripts/model-data.ts'
   workflow_run:
     workflows:
       - Publish Model Catalog
@@ -66,6 +69,7 @@ jobs:
           node-version: 22
 
       - name: Refresh the model catalog pin if stale
+        if: github.repository == 'earendil-works/pi'
         id: pin
         run: |
           set -euo pipefail
@@ -108,6 +112,7 @@ jobs:
           persist-credentials: false
 
       - name: Use the resolved model catalog pin
+        if: github.repository == 'earendil-works/pi'
         env:
           REVISION: ${{ needs.pin.outputs.revision }}
         run: |

@@ -21,13 +21,15 @@ Resolve conflicts individually. Check fork-only behavior against the table below
 
 ## Validate before opening the PR
 
+For each sync, update `nix/release-model-data.json` with the imported `packages/ai/package.json` version and its published `dist.integrity` (`npm view --registry=https://registry.npmjs.org @earendil-works/pi-ai@<exact-version> dist.integrity`). CI, local sync validation and Nix verify that tarball and its provider-data manifest. Do not substitute a pi.dev revision or commit generated data.
+
 From the integration root, install the locked workspace dependencies with `npm ci --include-workspace-root --ignore-scripts`. Use Node 22 on `PATH` for the package suite, a Node 26 executable for p2, a working Rust toolchain and a local Chromium executable (or `chromium-docker` on `PATH`). Then run:
 
 ```sh
 P2_NODE=/path/to/node26/bin/node CHROMIUM_BIN=/path/to/chrome scripts/check-upstream-sync
 ```
 
-The command hydrates the pinned catalog, builds offline and builds the daemon, checks changelogs and both workspaces, then exercises p2 restart/locking, agent ownership, Git package selection and Chord stylesheets before running `./test.sh`. The browser must actually be available. Pin hydration can need network; root `npm run check` may format files, so review the diff afterward. The printed physical `TMPDIR` avoids a known macOS `/tmp` symlink problem in package selection; a pass does **not** fix that separate bug. The full isolated suite covers packages, not all p2 features or other platforms.
+The command hydrates the pinned catalog, builds offline and builds the daemon, checks changelogs and both workspaces, then exercises p2 restart/locking, agent ownership, Git package selection and Chord stylesheets before running `./test.sh`. The browser must actually be available. Pin hydration can need network; root `npm run check` may format files, so review the diff afterward. The Git package suite also checks selected resources under a symlinked storage directory, independent of the host’s `TMPDIR` spelling. The full isolated suite covers packages, not all p2 features or other platforms.
 
 Commit the integration preserving the tag as a parent. Open the PR against **fork** `main` and use a merge commit, not a squash. Check `git merge-base --is-ancestor "$tag" HEAD` after delivery.
 
@@ -41,7 +43,7 @@ git diff --no-renames --name-status "$tag" HEAD
 
 | Keep this behavior | Owner | Regression or check |
 | --- | --- | --- |
-| Upstream signing, publishing and branch writes stay off in the fork; CI uses the pinned catalog. | `.github/workflows/`, `scripts/update-model-catalog-pin.mjs` | Inspect job guards and permissions; `scripts/update-model-catalog-pin.test.mjs` covers hydration, not workflow permissions. |
+| Upstream signing, publishing and branch writes stay off in the fork; non-tag CI uses the release catalog. | `.github/workflows/`, `scripts/hydrate-release-model-data.mjs` | Inspect job guards and permissions; hydrate the release data and run the provider model tests. |
 | A separate launcher shares Pi settings without replacing managed Pi. | `packages/coding-agent/package.json` and `src/config.ts` within that package | `fork-branding.test.ts`; smoke-test the installed CLI when packaging changes. |
 | Human input, pending searches and background work retain the correct session owner and status. | `packages/coding-agent/src/core/` and `src/modes/interactive/`, `packages/agent/` | `agent-session-owner-admission.test.ts`, `managed-search-process-live.test.ts`, `program-status-reporter.test.ts` |
 | Updating a Git package selects a prepared checkout without moving a running session; resource discovery and trust follow that selection. | `packages/coding-agent/src/core/{package-manager,resource-loader}.ts` | `git-update.test.ts`, `project-trust-saved-decision.test.ts` |

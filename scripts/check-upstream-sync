@@ -18,13 +18,14 @@ TMPDIR=$(cd "${TMPDIR:-/tmp}" && pwd -P)
 export TMPDIR
 printf 'TMPDIR=%s\n' "$TMPDIR"
 
-node scripts/update-model-catalog-pin.mjs --hydrate
+node scripts/hydrate-release-model-data.mjs
 npm run build:offline
 npm run build:daemon --workspace packages/env
 npm run check:released-changelogs
 npm run check
 (cd apps/p2 && export PATH="$(dirname "$p2_node"):$PATH" && npm run check &&
-  node --import ./src/source.ts --test --test-concurrency=1 test/p2/dev.test.ts test/p2/server-lock.test.ts)
+  CHROMIUM_BIN="$chromium" P2_BROWSER_TESTS=1 node --import ./src/source.ts --test --test-concurrency=1 \
+    --test-timeout=600000 test/p2/dev.test.ts test/p2/server-lock.test.ts)
 focused=$(mktemp -d "$TMPDIR/pi-sync.XXXXXX")
 trap 'rm -rf -- "$focused"' EXIT
 mkdir "$focused/home"

@@ -367,12 +367,15 @@ describe.skipIf(sshd === undefined)("SSH bootstrap", () => {
 	}, 60_000);
 
 	it("authenticates with the agent key the public identity file names (IdentityAgent)", async () => {
-		const socket = join(root, "agent.sock");
+		// Keep both agent paths within the Unix socket limit even when TMPDIR is deep.
+		const socketDir = mkdtempSync("/tmp/pi-env-");
+		const socket = join(socketDir, "agent.sock");
 		const agent = spawn("ssh-agent", ["-D", "-a", socket], { stdio: "ignore" });
 		try {
 			for (let attempt = 0; attempt < 100 && !existsSync(socket); attempt++) {
 				await new Promise((resolve) => setTimeout(resolve, 20));
 			}
+			expect(existsSync(socket), "the agent's socket").toBe(true);
 			// The private key reaches the agent on stdin only.
 			execFileSync("ssh-add", ["-q", "-"], {
 				input: readFileSync(join(root, "client_key")),
@@ -382,10 +385,11 @@ describe.skipIf(sshd === undefined)("SSH bootstrap", () => {
 			const { connection } = await connectSsh({ ...agentTarget, binary: daemon });
 			connection.close();
 			// Without the agent the public file alone authenticates nothing.
-			const noAgent = { ...agentTarget, identityAgent: join(root, "no-agent.sock") };
+			const noAgent = { ...agentTarget, identityAgent: join(socketDir, "no-agent.sock") };
 			await expect(connectSsh({ ...noAgent, binary: daemon })).rejects.toThrow();
 		} finally {
 			agent.kill();
+			rmSync(socketDir, { recursive: true, force: true });
 		}
 	}, 60_000);
 });

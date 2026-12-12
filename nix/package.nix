@@ -21,12 +21,10 @@ let
   # runtime dependency tree and is kept in sync with package-lock.json by
   # `npm run check`.
   installLock = source + "/packages/coding-agent/install-lock";
-  modelCatalogPin = lib.importJSON ./model-catalog.json;
-  modelCatalog = fetchurl {
-    name = "pi-model-catalog.json";
-    # The typed catalog is the representation whose bytes the revision hashes.
-    url = "https://pi.dev/api/models/revisions/${modelCatalogPin.revision}?types=chat,image,classifier";
-    sha256 = lib.removePrefix "sha256-" modelCatalogPin.revision;
+  releaseModelData = lib.importJSON ./release-model-data.json;
+  piAiTarball = fetchurl {
+    url = "https://registry.npmjs.org/@earendil-works/pi-ai/-/pi-ai-${releaseModelData.version}.tgz";
+    hash = releaseModelData.integrity;
   };
 
   workspacePackages = stdenv.mkDerivation {
@@ -44,7 +42,7 @@ let
 
     buildPhase = ''
       runHook preBuild
-      node packages/ai/scripts/hydrate-model-catalog.ts ${modelCatalog}
+      node scripts/hydrate-release-model-data.mjs ${piAiTarball}
       npm run build:offline
       runHook postBuild
     '';
