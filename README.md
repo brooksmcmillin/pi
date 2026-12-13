@@ -106,6 +106,15 @@ npm run check         # Lint, format, and type check
 ./pi-test.sh         # Run pi from sources (can be run from any directory)
 ```
 
+### Rebuilding the fork from a checkout
+
+After installing dependencies, use `git pull && npm run build:fork` to update
+your local fork. The command requires `tar` on `PATH` and downloads and verifies
+the pinned `@earendil-works/pi-ai` release model data before rebuilding the
+bundle at `packages/coding-agent/dist/bundle/cli.js`. Restart any running fork
+session to use the rebuilt bundle. Use `npm run build:offline` to reuse the
+model data already in the checkout without downloading it again.
+
 ### Using local packages outside the monorepo
 
 Build every public package into one coherent local artifact set:
