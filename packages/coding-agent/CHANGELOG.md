@@ -14,6 +14,7 @@
 ### Fixed
 
 - Fixed Git package resources loading from an older checkout when the selected checkout is under a symlinked directory, such as `/var` on macOS.
+- Kept tool changes in place when extensions override the system prompt, preserving the cached prefix on providers that support incremental tool declarations.
 
 ## [1.10.0] - 2026-12-11
 

@@ -2056,16 +2056,6 @@ export class AgentSession {
 	}
 
 	/**
-	 * Send a forced prompt as the provider's leading system prompt without recording it.
-	 *
-	 * A `before_agent_start` handler that returns `systemPrompt` needs that exact text at the
-	 * head of the request; a mid-conversation system message would leave the original prompt
-	 * in place. The forced text is a rendering of the current prompt, so the transcript keeps
-	 * its structured sections and the request is projected instead: the system messages
-	 * collapse into one head holding the forced text and the current tools. Runs after the
-	 * `context` extension handlers.
-	 */
-	/**
 	 * Remove the declarations that `prepareLoadout` hooks hide from every request. The whole
 	 * transcript is filtered with the current set, so the projected declarations stay consistent
 	 * across requests and only change when the loadout does.
@@ -2096,14 +2086,24 @@ export class AgentSession {
 			const transformed = previousTransformContext ? await previousTransformContext(messages, signal) : messages;
 			const forced = this._runSystemPromptOptions?.forceSystemPrompt;
 			if (forced === undefined) return transformed;
-			const current = getCurrentSystemMessage(transformed);
-			const head: SystemMessage = {
-				role: "system",
-				content: forced,
-				...(current?.toolsAdded ? { toolsAdded: current.toolsAdded } : {}),
-				timestamp: current?.timestamp ?? Date.now(),
-			};
-			return [head, ...transformed.filter((message) => message.role !== "system")];
+			// Replace only the instructions. Moving later tool changes to the head invalidates
+			// cached history on providers that can replay them in place.
+			const first = transformed[0];
+			const head: SystemMessage = { role: "system", content: forced, timestamp: first?.timestamp ?? Date.now() };
+			const projected: AgentMessage[] = [head];
+			for (const [index, message] of transformed.entries()) {
+				if (message.role !== "system") {
+					projected.push(message);
+					continue;
+				}
+				if (!message.toolsAdded?.length && !message.toolsRemoved?.length) continue;
+				const target: SystemMessage =
+					index === 0 ? head : { role: "system", content: "", timestamp: message.timestamp };
+				if (message.toolsAdded) target.toolsAdded = message.toolsAdded;
+				if (message.toolsRemoved) target.toolsRemoved = message.toolsRemoved;
+				if (index !== 0) projected.push(target);
+			}
+			return projected;
 		};
 	}
 

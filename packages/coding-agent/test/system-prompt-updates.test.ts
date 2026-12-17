@@ -266,6 +266,37 @@ describe("system prompt updates", () => {
 		}
 	});
 
+	test("a forced prompt keeps later tool changes after the cached conversation", async () => {
+		const extension: ExtensionFactory = (pi) => {
+			pi.on("before_agent_start", () => ({ systemPrompt: "Exact prompt." }));
+		};
+		const harness = await createHarness({ extensionFactories: [extension], initialActiveToolNames: ["read"] });
+		try {
+			const requests: TranscriptContext[] = [];
+			harness.setResponses(
+				["one", "two"].map((text) => (context: TranscriptContext) => {
+					requests.push(context);
+					return fauxAssistantMessage(text);
+				}),
+			);
+			await harness.session.prompt("one");
+			harness.session.setActiveToolsByName(["bash"]);
+			await harness.session.prompt("two");
+			const messages = requests[1]!.messages;
+			expect(messages.slice(0, requests[0]!.messages.length)).toEqual(requests[0]!.messages);
+			expect(messages.map((message) => message.role)).toEqual(["system", "user", "assistant", "system", "user"]);
+			expect(messages[3]).toMatchObject({
+				content: "",
+				toolsRemoved: [{ name: "read" }],
+				toolsAdded: [{ name: "bash" }],
+			});
+			expect(getCurrentSystemPrompt(messages)).toBe("Exact prompt.");
+			expect(getCurrentSystemMessage(messages)?.toolsAdded?.map((tool) => tool.name)).toEqual(["bash"]);
+		} finally {
+			harness.cleanup();
+		}
+	});
+
 	test("setActiveTools emits prompt sections and tool changes before the next request", async () => {
 		const extension: ExtensionFactory = (pi) => {
 			for (const name of ["first", "second"]) {
