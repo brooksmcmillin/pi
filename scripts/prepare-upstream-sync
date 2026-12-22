@@ -1,0 +1,169 @@
+#!/usr/bin/env node
+// Prepare an uncommitted release merge. Never resolve conflicts or publish from this command.
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, lstatSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
+const tag = process.argv[2];
+const pin = "nix/release-model-data.json";
+const upstream = "earendil-works/pi";
+const fork = "brooksmcmillin/pi";
+
+try {
+	if (process.argv.length !== 3 || !/^v\d+\.\d+\.\d+$/.test(tag))
+		throw Error("Usage: scripts/prepare-upstream-sync vX.Y.Z");
+	prepare();
+} catch (error) {
+	console.error(error.message);
+	process.exitCode = 1;
+}
+
+function run(command, ...args) {
+	return execFileSync(command, args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 }).trimEnd();
+}
+
+function git(...args) {
+	return run("git", ...args);
+}
+
+function prepare() {
+	// Changing directories must also change which index and checkout Git operates on.
+	for (const key of git("rev-parse", "--local-env-vars").split("\n")) {
+		if (process.env[key] !== undefined) throw Error(`Unset ${key} before preparing a worktree`);
+	}
+	process.chdir(git("rev-parse", "--show-toplevel"));
+	for (const [remote, repo] of [
+		["origin", fork],
+		["upstream", upstream],
+	]) {
+		const url = git("remote", "get-url", remote).replace(/\.git$/, "");
+		if (url !== `https://github.com/${repo}` && url !== `git@github.com:${repo}`)
+			throw Error(`Expected ${remote} to fetch ${repo}`);
+	}
+	const branch = `sync/upstream-${tag}`;
+	const worktree = join(homedir(), ".worktrees", fork, `sync-${tag}`);
+	if (
+		existsSync(worktree) ||
+		git("branch", "--list", branch) ||
+		git("ls-remote", "--heads", "origin", `refs/heads/${branch}`)
+	) {
+		throw Error(`Refusing to reuse ${branch} or ${worktree}`);
+	}
+
+	const api = (path) => run("gh", "api", "--hostname", "github.com", `repos/${upstream}/${path}`);
+	const release = JSON.parse(api(`releases/tags/${tag}`));
+	if (release.tag_name !== tag || release.draft || release.prerelease || !release.published_at)
+		throw Error(`Not a published stable release: ${tag}`);
+	const ref = `refs/tags/${tag}`;
+	const expected = JSON.parse(api(`commits/${ref}`)).sha;
+	git("fetch", "--no-tags", "--no-write-fetch-head", "upstream", `${ref}:${ref}`);
+	const head = git("rev-parse", `${ref}^{commit}`);
+	if (head !== expected) throw Error(`Upstream commit mismatch for ${tag}`);
+	git("fetch", "--no-tags", "--no-write-fetch-head", "origin", "refs/heads/main:refs/remotes/origin/main");
+	const base = git("rev-parse", "refs/remotes/origin/main");
+	const common = git("merge-base", "--all", base, head);
+	if (common === head) throw Error(`${tag} already integrated`);
+	if (common.includes("\n")) throw Error("Multiple merge bases; inspect manually");
+	if (git("tag", "--list", "v*.*.*", "--sort=-v:refname").split("\n")[0] !== tag)
+		throw Error(`${tag} is not the newest local release tag`);
+	console.log(`Fork ${base}\nUpstream ${tag} ${head}\nMerge base ${common}`);
+	report(common, base, head);
+
+	const ai = JSON.parse(git("show", `${head}:packages/ai/package.json`));
+	if (ai.name !== "@earendil-works/pi-ai" || ai.version !== tag.slice(1))
+		throw Error("Unexpected release pi-ai version");
+	const integrity = run(
+		"npm",
+		"view",
+		"--registry=https://registry.npmjs.org",
+		"--@earendil-works:registry=https://registry.npmjs.org",
+		`${ai.name}@${ai.version}`,
+		"dist.integrity",
+	);
+	if (!/^sha512-[A-Za-z0-9+/]{86}==$/.test(integrity)) throw Error("Invalid npm integrity");
+	console.log(`Proposed ${pin}: ${ai.version} ${integrity}`);
+	git("worktree", "add", "--no-track", "-b", branch, worktree, base);
+	console.log(`Review ${branch} in ${worktree}`);
+	process.chdir(worktree);
+	if (
+		git("rev-parse", "HEAD") !== base ||
+		git("symbolic-ref", "HEAD") !== `refs/heads/${branch}` ||
+		git("status", "--porcelain")
+	)
+		throw Error("Expected a clean integration worktree at the fetched base");
+	const merge = spawnSync("git", ["merge", "--no-ff", "--no-commit", "--no-rerere-autoupdate", head], {
+		stdio: "inherit",
+	});
+	const conflicts = git("diff", "--name-only", "--diff-filter=U");
+	if (merge.status !== 0 && !(merge.status === 1 && conflicts)) throw Error("Merge failed; inspect the worktree");
+	if (git("rev-parse", "MERGE_HEAD") !== head) throw Error("Unexpected merge head");
+	console.log(`Unresolved paths:\n${conflicts || "(none)"}`);
+	if (conflicts) process.exitCode = 1;
+	// Only replace the unchanged fork pin. A new upstream pin or conflicting manifest needs a human decision.
+	if (
+		git("diff", "--name-only", base, "--", pin) ||
+		git("ls-files", "-u", "--", pin, "packages/ai/package.json") ||
+		!lstatSync("nix").isDirectory() ||
+		!lstatSync(pin).isFile() ||
+		JSON.parse(git("show", ":packages/ai/package.json")).version !== ai.version
+	) {
+		throw Error(`Review and update ${pin} manually`);
+	}
+	writeFileSync(pin, `${JSON.stringify({ version: ai.version, integrity }, null, 2)}\n`);
+	console.log(`Left ${pin} unstaged. Review the merge, stage the pin and run scripts/check-upstream-sync.`);
+}
+
+function report(common, base, head) {
+	const paths = (ref) => git("diff", "--no-renames", "--name-only", "-z", common, ref).split("\0").filter(Boolean);
+	const forkPaths = new Set(paths(base));
+	const incoming = paths(head);
+	console.log("Upstream changes overlapping fork edits:");
+	for (const path of incoming) if (forkPaths.has(path)) console.log(path);
+	console.log("Review workflows, instructions, dependencies and pins (including clean merges):");
+	const policy =
+		/^(\.github|\.pi|\.husky|nix)\/|(^|\/)(AGENTS\.md|rust-toolchain\.toml|flake\.lock|pins?\.env)$|\/pins\//;
+	const dependencies = /(^|\/)(package(-lock)?\.json|Cargo\.(toml|lock)|.*\.csproj)$/;
+	for (const path of incoming) {
+		if (policy.test(path) || dependencies.test(path)) console.log(path);
+	}
+	console.log("Workflow permission and credential changes:");
+	const diff = git(
+		"diff",
+		"--no-ext-diff",
+		"--no-color",
+		"--no-renames",
+		"-U0",
+		common,
+		head,
+		"--",
+		".github/workflows",
+	);
+	for (const line of diff.split("\n")) {
+		if (/^diff --git |^[+-].*(permissions:|: (read|write)\b|id-token|secrets[.:]|environment:|uses:)/.test(line))
+			console.log(line);
+	}
+	console.log("npm major changes (direct pins and matching lockfile paths):");
+	for (const path of incoming.filter((name) => /(^|\/)package(-lock)?\.json$/.test(name))) {
+		if (!git("diff", "--no-renames", "--name-only", "--diff-filter=M", common, head, "--", path)) continue;
+		const previous = versions(common, path);
+		for (const [name, version] of Object.entries(versions(head, path))) {
+			const before = previous[name];
+			if (/^\d+\./.test(before) && /^\d+\./.test(version) && before.split(".")[0] !== version.split(".")[0])
+				console.log(`${path}: ${name} ${before} -> ${version}`);
+		}
+	}
+}
+
+function versions(ref, path) {
+	const manifest = JSON.parse(git("show", `${ref}:${path}`));
+	if (path.endsWith("package-lock.json")) {
+		return Object.fromEntries(Object.entries(manifest.packages).map(([name, entry]) => [name, entry.version]));
+	}
+	return {
+		...manifest.dependencies,
+		...manifest.devDependencies,
+		...manifest.optionalDependencies,
+		...manifest.peerDependencies,
+	};
+}

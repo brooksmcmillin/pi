@@ -1,21 +1,5 @@
 # Changelog
 
-## [Unreleased]
-
-### Added
-
-- Added a `pi-fork` launcher and persistent fork identity in the terminal title and default footer, without changing configuration or session storage paths.
-- Added default-disabled `session.guardedOwner` / `ctx.guardedOwner` capabilities for host-attested cooperative submission, with session/generation binding, prompt-scoped cancellation and independent settlement acknowledgements.
-
-### Changed
-
-- Harness documentation guidance now permits targeted API/topic and example reads, retains relevant safety and cross-reference requirements, and reuses unchanged documentation coverage instead of requiring full manuals by default. See the [local selection comparison](docs/doc-loading-benchmark.md).
-
-### Fixed
-
-- Fixed Git package resources loading from an older checkout when the selected checkout is under a symlinked directory, such as `/var` on macOS.
-- Kept tool changes in place when extensions override the system prompt, preserving the cached prefix on providers that support incremental tool declarations.
-
 ## [1.11.0] - 2026-12-21
 
 ### New Features

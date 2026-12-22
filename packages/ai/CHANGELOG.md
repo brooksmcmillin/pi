@@ -1,11 +1,5 @@
 # Changelog
 
-## [Unreleased]
-
-### Fixed
-
-- Fixed Fireworks tests referencing a removed catalog model, preserving budget-thinking, unsigned-thinking replay, and mid-conversation system-message capability coverage.
-
 ## [1.11.0] - 2026-12-21
 
 ### Added

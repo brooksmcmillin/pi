@@ -1,0 +1,20 @@
+# Fork changelog
+
+## [Unreleased]
+
+### Added
+
+- **Maintenance:** Added `scripts/prepare-upstream-sync` to prepare a release merge for review in a separate worktree.
+- **coding-agent:** Added a `pi-fork` launcher and persistent fork identity in the terminal title and default footer, without changing configuration or session storage paths.
+- **coding-agent:** Added default-disabled `session.guardedOwner` / `ctx.guardedOwner` capabilities for host-attested cooperative submission, with session/generation binding, prompt-scoped cancellation and independent settlement acknowledgements.
+
+### Changed
+
+- **coding-agent:** Harness documentation guidance now permits targeted API/topic and example reads, retains relevant safety and cross-reference requirements, and reuses unchanged documentation coverage instead of requiring full manuals by default. See the [local selection comparison](packages/coding-agent/docs/doc-loading-benchmark.md).
+
+### Fixed
+
+- **ai:** Fixed Fireworks tests referencing a removed catalog model, preserving budget-thinking, unsigned-thinking replay, and mid-conversation system-message capability coverage.
+- **coding-agent:** Fixed Git package resources loading from an older checkout when the selected checkout is under a symlinked directory, such as `/var` on macOS.
+- **coding-agent:** Kept tool changes in place when extensions override the system prompt, preserving the cached prefix on providers that support incremental tool declarations.
+- **env:** Preserve all `process` output when pipe-reader delivery is delayed after the child exits; readers now drain buffered bytes before applying the idle-pipe cutoff.
