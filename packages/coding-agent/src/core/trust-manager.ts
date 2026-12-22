@@ -45,14 +45,8 @@ export function isProjectManagedExtensionSource(cwd: string, source: string): bo
 	const root = join(cwd, CONFIG_DIR_NAME, "git");
 	const canonicalRoot = canonicalizePath(root);
 	const inside = (candidate: string) => isPathWithin(canonicalRoot, canonicalizePath(candidate));
-	const declaredPath = resolvePath(source, cwd, { trim: true });
-	// Discovery and directory entry resolution can supply paths with significant whitespace.
-	const paths = new Set([
-		resolvePath(source, cwd),
-		declaredPath,
-		resolvePath(source, cwd, { normalizeUnicodeSpaces: true }),
-		resolvePath(declaredPath, cwd, { normalizeUnicodeSpaces: true }),
-	]);
+	// Package declarations trim outer whitespace, but discovered entries use their exact spelling.
+	const paths = new Set([resolvePath(source, cwd), resolvePath(source, cwd, { trim: true })]);
 	for (const path of paths) {
 		if (isPathWithin(root, path)) return true;
 		for (let candidate = path; ; candidate = dirname(candidate)) {

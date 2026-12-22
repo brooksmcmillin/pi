@@ -1585,7 +1585,7 @@ describe("DefaultPackageManager git update", () => {
 	it.skipIf(process.platform === "win32")("loads discovered aliases to extensionless selected resources", async () => {
 		setupRemoteAndInstall();
 		const theme = JSON.parse(
-			readFileSync(join(process.cwd(), "src", "modes", "interactive", "theme", "dark.json"), "utf8"),
+			readFileSync(new URL("../src/modes/interactive/theme/dark.json", import.meta.url), "utf-8"),
 		);
 		const fixtures = [
 			["prompts", "quick.md", "review", "---\nname: guide\ndescription: Selected guide\n---\nSelected review"],
@@ -2782,7 +2782,10 @@ describe("DefaultPackageManager git update", () => {
 			const themeDir = join(tempDir, "explicit-themes");
 			mkdirSync(themeDir);
 			const healthyTheme = join(themeDir, "healthy.json");
-			const themeContent = readFileSync(join(process.cwd(), "src/modes/interactive/theme/dark.json"), "utf8");
+			const themeContent = readFileSync(
+				new URL("../src/modes/interactive/theme/dark.json", import.meta.url),
+				"utf-8",
+			);
 			writeFileSync(theme, themeContent);
 			writeFileSync(healthyTheme, JSON.stringify({ ...JSON.parse(themeContent), name: "healthy" }));
 			symlinkSync(theme, join(themeDir, "ignored.txt"), "file");

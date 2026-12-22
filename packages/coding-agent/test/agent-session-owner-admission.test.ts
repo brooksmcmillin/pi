@@ -618,7 +618,7 @@ describe("guarded session dispatch", () => {
 			sessionManager: session.sessionManager,
 			chatContainer: { clear: vi.fn(), addChild: vi.fn() },
 			ui: { requestRender: vi.fn(), terminal: { setProgress: vi.fn() } },
-			renderSessionEntries: vi.fn(),
+			renderKeptEntriesBelowNotice: vi.fn(),
 			addMessageToChat: vi.fn(),
 			addCompactionCostNotice: vi.fn(),
 			clearStatusIndicator: vi.fn(),
