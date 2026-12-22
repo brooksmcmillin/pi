@@ -72,7 +72,7 @@ describe("DefaultResourceLoader", () => {
 				"---\nname: skill\ndescription: Selected skill\n---\nSelected content",
 			);
 			const theme = JSON.parse(
-				readFileSync(join(process.cwd(), "src", "modes", "interactive", "theme", "dark.json"), "utf8"),
+				readFileSync(new URL("../src/modes/interactive/theme/dark.json", import.meta.url), "utf-8"),
 			);
 			writeFileSync(join(active, "theme.json"), JSON.stringify({ ...theme, name: "selected-theme" }));
 			const snapshot = vi.spyOn(DefaultPackageManager.prototype, "resolve").mockResolvedValue({
@@ -117,7 +117,7 @@ describe("DefaultResourceLoader", () => {
 				writeFileSync(join(active, "added.md"), "Added prompt");
 				writeFileSync(join(active, "SKILL.md"), "---\nname: selected\ndescription: Selected skill\n---\nBody");
 				const theme = JSON.parse(
-					readFileSync(join(process.cwd(), "src", "modes", "interactive", "theme", "dark.json"), "utf8"),
+					readFileSync(new URL("../src/modes/interactive/theme/dark.json", import.meta.url), "utf-8"),
 				);
 				writeFileSync(join(active, "theme.json"), JSON.stringify({ ...theme, name: "selected-theme" }));
 				for (const name of ["added.md", "removed.md", "theme.json"])
@@ -214,7 +214,7 @@ describe("DefaultResourceLoader", () => {
 				mkdirSync(active);
 				writeFileSync(join(active, "skill"), "---\nname: selected\ndescription: Selected skill\n---\nBody");
 				const theme = JSON.parse(
-					readFileSync(join(process.cwd(), "src", "modes", "interactive", "theme", "dark.json"), "utf8"),
+					readFileSync(new URL("../src/modes/interactive/theme/dark.json", import.meta.url), "utf-8"),
 				);
 				writeFileSync(join(active, "theme"), JSON.stringify({ ...theme, name: "selected-theme" }));
 				const skillAlias = join(cwd, "skill.md");
@@ -513,7 +513,7 @@ Project skill`,
 			);
 
 			const baseTheme = JSON.parse(
-				readFileSync(join(process.cwd(), "src", "modes", "interactive", "theme", "dark.json"), "utf-8"),
+				readFileSync(new URL("../src/modes/interactive/theme/dark.json", import.meta.url), "utf-8"),
 			) as { name: string; vars?: Record<string, string> };
 			baseTheme.name = "collision-theme";
 			const userThemePath = join(agentDir, "themes", "collision.json");
@@ -821,7 +821,7 @@ Project skill content`,
 			);
 			writeFileSync(join(promptsDir, "project.md"), "Project prompt");
 			const themeData = JSON.parse(
-				readFileSync(join(process.cwd(), "src", "modes", "interactive", "theme", "dark.json"), "utf-8"),
+				readFileSync(new URL("../src/modes/interactive/theme/dark.json", import.meta.url), "utf-8"),
 			) as { name: string };
 			themeData.name = "project-theme";
 			writeFileSync(join(themesDir, "project.json"), JSON.stringify(themeData, null, 2));
@@ -1066,7 +1066,7 @@ description: Package prompt
 Package prompt content`,
 			);
 			const baseTheme = JSON.parse(
-				readFileSync(join(process.cwd(), "src", "modes", "interactive", "theme", "dark.json"), "utf-8"),
+				readFileSync(new URL("../src/modes/interactive/theme/dark.json", import.meta.url), "utf-8"),
 			) as { name: string };
 			writeFileSync(
 				join(packageThemesDir, "package-theme.json"),
