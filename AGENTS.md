@@ -146,7 +146,7 @@ For testing pi's interactive mode, load and follow [.pi/skills/interactive-testi
 
 ## Changelog
 
-Location: `packages/*/CHANGELOG.md` (one per package).
+For this fork, record changes in `FORK_CHANGELOG.md` with a package or component prefix. Keep `packages/*/CHANGELOG.md` identical to upstream, including during release syncs.
 
 Sections under `## [Unreleased]`: `### Breaking Changes` (API changes requiring migration), `### Added`, `### Changed`, `### Fixed`, `### Removed`.
 

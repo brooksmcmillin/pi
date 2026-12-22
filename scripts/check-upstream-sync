@@ -32,7 +32,8 @@ mkdir "$focused/home"
 env -i PATH="$PATH" HOME="$focused/home" TMPDIR="$TMPDIR" \
   GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
   node "$vitest" --run packages/coding-agent/test/guarded-owner.test.ts \
-    packages/coding-agent/test/agent-session-owner-admission.test.ts packages/coding-agent/test/git-update.test.ts
+    packages/coding-agent/test/agent-session-owner-admission.test.ts \
+    packages/coding-agent/test/git-update.test.ts packages/coding-agent/test/git-update-fork.test.ts
 (cd packages/chord && CHROMIUM_BIN="$chromium" node "$vitest" --run test/node/web/styles.test.ts \
   --reporter=default --reporter=json --outputFile.json="$focused/styles.json")
 node -e '
