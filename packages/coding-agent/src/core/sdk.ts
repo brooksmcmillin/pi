@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { Agent, type AgentMessage, setDefaultStreamFn, type ThinkingLevel } from "@earendil-works/pi-agent-core";
-import type { ModelsSimpleStreamOptions } from "@earendil-works/pi-ai";
+import { lazyStream, type ModelsSimpleStreamOptions } from "@earendil-works/pi-ai";
 import { clampThinkingLevel, type Message, type Model, streamSimple } from "@earendil-works/pi-ai/compat";
 import { getAgentDir } from "../config.ts";
 import { resolvePath } from "../utils/paths.ts";
@@ -27,6 +27,7 @@ import {
 	SettingsManager,
 } from "./settings-manager.ts";
 import { time } from "./timings.ts";
+import { guardToolStream } from "./tool-stream-guard.ts";
 import {
 	createBashTool,
 	createCodingTools,
@@ -416,7 +417,16 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			if (options?.sessionId === sessionManager.getSessionId()) {
 				cacheWarmer.start({ model, context, options: requestOptions }, cacheContextIsCurrent(model));
 			}
-			return modelRuntime.streamSimple(model, context, requestOptions);
+			const controller = new AbortController();
+			const parent = requestOptions.signal;
+			const signal = parent ? AbortSignal.any([parent, controller.signal]) : controller.signal;
+			const source = modelRuntime.streamSimple(model, context, { ...requestOptions, signal });
+			return lazyStream(
+				model,
+				async () => guardToolStream(source, controller, session.retryAttempt, parent),
+				undefined,
+				parent,
+			);
 		},
 		onPayload: transformProviderPayload,
 		onResponse: handleProviderResponse,
