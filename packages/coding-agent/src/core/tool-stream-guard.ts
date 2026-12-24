@@ -1,15 +1,16 @@
 import type { AssistantMessageEvent, AssistantMessageEventStream } from "@earendil-works/pi-ai";
 
-// At least 16 consecutive copies, even at the longest period. Sample overlapping
+// Valid files often repeat a row for 1-2 KB; runaway calls repeat for tens of KB.
+// At least 128 consecutive copies, even at the longest period. Sample overlapping
 // windows so detection doesn't depend on how a provider splits its JSON deltas.
-const WINDOW = 1024;
-const STRIDE = 128;
+const WINDOW = 8192;
+const STRIDE = 1024;
 const MAX_PERIOD = 64;
 
 function isLoop(window: string): boolean {
 	for (let period = 1; period <= MAX_PERIOD; period++) {
 		if (!window.startsWith(window.slice(period))) continue;
-		// Leave padding, horizontal rules and runs of a single token alone.
+		// Leave padding, horizontal rules and runs like "0, " alone. "0.5, " counts as two words.
 		const unit = window.slice(0, period);
 		const words = (unit + unit[0]).match(/[\p{L}\p{N}][^\p{L}\p{N}]/gu);
 		return (words?.length ?? 0) >= 2;

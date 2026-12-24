@@ -1,4 +1,4 @@
-import { type AssistantMessage, createAssistantMessageEventStream, getModel } from "@earendil-works/pi-ai/compat";
+import { createAssistantMessageEventStream, fauxAssistantMessage, getModel } from "@earendil-works/pi-ai/compat";
 import { Type } from "typebox";
 import { describe, expect, it, vi } from "vitest";
 import { AuthStorage } from "../src/core/auth-storage.ts";
@@ -12,25 +12,7 @@ import { createTestResourceLoader } from "./utilities.ts";
 const model = getModel("anthropic", "claude-sonnet-4-6");
 const repeat = " || date -u rev 2>/dev/null";
 
-function message(): AssistantMessage {
-	return {
-		role: "assistant",
-		api: model.api,
-		provider: model.provider,
-		model: model.id,
-		content: [{ type: "text", text: "Recovered" }],
-		stopReason: "stop",
-		timestamp: Date.now(),
-		usage: {
-			input: 0,
-			output: 0,
-			cacheRead: 0,
-			cacheWrite: 0,
-			totalTokens: 0,
-			cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-		},
-	};
-}
+const message = () => fauxAssistantMessage("Recovered");
 
 describe("streaming tool argument loops", () => {
 	it.each(["recover", "repeat", "disabled", "cancel", "dispose", "abortRetry", "disposeOnEdit", "normal"])(
@@ -80,7 +62,7 @@ describe("streaming tool argument loops", () => {
 				}
 				partial.content.push({ type: "toolCall", id: "bad", name: "bash", arguments: {} });
 				source.push({ type: "toolcall_start", contentIndex: 1, partial });
-				const input = `{"command":"git status${repeat.repeat(60)}`;
+				const input = `{"command":"git status${repeat.repeat(400)}`;
 				for (let i = 0; i < input.length; i += 7) {
 					source.push({ type: "toolcall_delta", contentIndex: 1, delta: input.slice(i, i + 7), partial });
 				}
@@ -150,7 +132,7 @@ describe("streaming tool argument loops", () => {
 		source.push({
 			type: "toolcall_delta",
 			contentIndex: 0,
-			delta: JSON.stringify({ command: repeat.repeat(60) }),
+			delta: JSON.stringify({ command: repeat.repeat(400) }),
 			partial: message(),
 		});
 		const first = await guardToolStream(source, controller, 0).next();
@@ -158,14 +140,34 @@ describe("streaming tool argument loops", () => {
 		expect(controller.signal.aborted).toBe(true);
 	});
 
+	it.each([
+		["float array", "0.5, ".repeat(400)],
+		["CSV rows", "1,test,0\n".repeat(130)],
+		["HTML rows", "<tr><td></td><td></td></tr>\n".repeat(45)],
+		["SQL rows", "(NULL, NULL, 0),\n".repeat(70)],
+		["blank CRLF lines", "\r\n".repeat(300)],
+		["prose", "Lorem ipsum dolor sit amet, consectetur elit. ".repeat(25)],
+	])("passes a complete file of repetitive %s", async (_name, content) => {
+		const controller = new AbortController();
+		const partial = message();
+		const source = createAssistantMessageEventStream();
+		const delta = JSON.stringify({ path: "fixture", content });
+		source.push({ type: "toolcall_delta", contentIndex: 0, delta, partial });
+		source.push({ type: "done", reason: "stop", message: partial });
+		const types = [];
+		for await (const event of guardToolStream(source, controller, 0)) types.push(event.type);
+		expect(types).toEqual(["toolcall_delta", "done"]);
+		expect(controller.signal.aborted).toBe(false);
+	});
+
 	it("keeps interleaved calls separate and passes padding and varying arguments", async () => {
 		const controller = new AbortController();
 		const partial = message();
 		const source = createAssistantMessageEventStream();
 		for (const contentIndex of [0, 1]) {
-			source.push({ type: "toolcall_delta", contentIndex, delta: repeat.repeat(22), partial });
+			source.push({ type: "toolcall_delta", contentIndex, delta: repeat.repeat(200), partial });
 		}
-		for (const delta of ["-".repeat(2048), Array.from({ length: 500 }, (_, i) => `item ${i}`).join(",")]) {
+		for (const delta of ["-".repeat(16384), Array.from({ length: 2000 }, (_, i) => `item ${i}`).join(",")]) {
 			source.push({ type: "toolcall_delta", contentIndex: 1, delta, partial });
 		}
 		source.end(partial);
