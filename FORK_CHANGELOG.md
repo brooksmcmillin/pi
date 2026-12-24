@@ -18,3 +18,5 @@
 - **coding-agent:** Fixed Git package resources loading from an older checkout when the selected checkout is under a symlinked directory, such as `/var` on macOS.
 - **coding-agent:** Kept tool changes in place when extensions override the system prompt, preserving the cached prefix on providers that support incremental tool declarations.
 - **env:** Preserve all `process` output when pipe-reader delivery is delayed after the child exits; readers now drain buffered bytes before applying the idle-pipe cutoff.
+- **coding-agent:** Interrupt runaway repeated tool arguments before execution and retry the response once when session retries are enabled.
+- **coding-agent:** Listeners can cancel every automatic retry, including rate-limit and network retries, from `auto_retry_start` onward; disposing a session during a retry no longer lets the run continue.
