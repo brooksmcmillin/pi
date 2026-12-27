@@ -1,12 +1,13 @@
 import { join } from "node:path";
 import { Agent, type AgentMessage, setDefaultStreamFn, type ThinkingLevel } from "@earendil-works/pi-agent-core";
-import { lazyStream, type ModelsSimpleStreamOptions } from "@earendil-works/pi-ai";
+import { getCurrentTools, lazyStream, type ModelsSimpleStreamOptions } from "@earendil-works/pi-ai";
 import { clampThinkingLevel, type Message, type Model, streamSimple } from "@earendil-works/pi-ai/compat";
 import { getAgentDir } from "../config.ts";
 import { resolvePath } from "../utils/paths.ts";
 import { AgentSession, markRuntimeStreamFunction } from "./agent-session.ts";
 import { formatNoModelsAvailableMessage } from "./auth-guidance.ts";
 import { handleBillingResponse } from "./billing.ts";
+import { CacheComparison } from "./cache-comparison.ts";
 import { CacheWarmer } from "./cache-warmer.ts";
 import { getClientIdentity } from "./client-identity.ts";
 import { DEFAULT_THINKING_LEVEL } from "./defaults.ts";
@@ -398,6 +399,9 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		});
 	};
 
+	let comparison = new CacheComparison();
+	let comparisonSession = sessionManager.getSessionId();
+	const observations = new WeakMap<object, ReturnType<CacheComparison["begin"]>>();
 	const agent = new Agent({
 		initialState: {
 			systemPrompt: "",
@@ -415,7 +419,22 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			// shallow-copy the messages array or refresh the model object without changing
 			// the provider request, so top-level object identity is not a valid cache key.
 			if (options?.sessionId === sessionManager.getSessionId()) {
-				cacheWarmer.start({ model, context, options: requestOptions }, cacheContextIsCurrent(model));
+				cacheWarmer.start({ model, context, options: { ...requestOptions } }, cacheContextIsCurrent(model));
+			}
+			let observation: ReturnType<CacheComparison["begin"]> | undefined;
+			if (options?.sessionId === sessionManager.getSessionId() && options.onPayload) {
+				if (comparisonSession !== options.sessionId) {
+					comparisonSession = options.sessionId;
+					comparison = new CacheComparison();
+				}
+				const request = comparison.begin(session.hasForcedSystemPrompt, getCurrentTools(context.messages));
+				observation = request;
+				const transform = requestOptions.onPayload;
+				requestOptions.onPayload = async (payload, target) => {
+					const replacement = await transform?.(payload, target);
+					request.observe(replacement === undefined ? payload : replacement);
+					return replacement;
+				};
 			}
 			const controller = new AbortController();
 			const parent = requestOptions.signal;
@@ -424,7 +443,12 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 			return lazyStream(
 				model,
 				async () => guardToolStream(source, controller, session.retryAttempt, parent),
-				undefined,
+				{
+					onEvent(event) {
+						// Auxiliary calls can share both the routing ID and the payload hook.
+						if (observation && event.type === "done") observations.set(event.message, observation);
+					},
+				},
 				parent,
 			);
 		},
@@ -470,6 +494,17 @@ export async function createAgentSession(options: CreateAgentSessionOptions = {}
 		customTools: options.customTools,
 		modelRuntime,
 		cacheWarmer,
+		onAssistantSaved(message) {
+			const request = observations.get(message);
+			observations.delete(message);
+			if (!request || comparisonSession !== sessionManager.getSessionId()) return;
+			try {
+				const miss = request.finish(message);
+				if (miss) sessionManager.appendCustomEntry("pi.cache-miss", miss);
+			} catch {
+				// A failed diagnostic write must not retry a successfully persisted assistant response.
+			}
+		},
 		initialActiveToolNames,
 		usesDefaultTools: (options.tools === undefined || toolModifiers !== undefined) && !options.noTools,
 		defaultToolModifiers: toolModifiers,

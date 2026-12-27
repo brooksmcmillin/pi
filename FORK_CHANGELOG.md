@@ -7,6 +7,7 @@
 - **Maintenance:** Added `scripts/prepare-upstream-sync` to prepare a release merge for review in a separate worktree.
 - **coding-agent:** Added a `pi-fork` launcher and persistent fork identity in the terminal title and default footer, without changing configuration or session storage paths.
 - **coding-agent:** Added default-disabled `session.guardedOwner` / `ctx.guardedOwner` capabilities for host-attested cooperative submission, with session/generation binding, prompt-scoped cancellation and independent settlement acknowledgements.
+- **coding-agent:** Record [local cache-miss comparisons](packages/coding-agent/docs/cache-comparison.md) without storing request content.
 
 ### Changed
 

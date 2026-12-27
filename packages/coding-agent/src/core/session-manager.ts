@@ -1004,6 +1004,7 @@ export class SessionManager {
 	private cwd: string;
 	private persist: boolean;
 	private flushed: boolean = false;
+	private separateNextAppend = false;
 	private fileEntries: FileEntry[] = [];
 	/** The last getSessionName() answer and the entries it covers, see getSessionName(). */
 	private sessionNameCache?: { entries: FileEntry[]; length: number; name: string | undefined };
@@ -1215,7 +1216,9 @@ export class SessionManager {
 			}
 			this.flushed = true;
 		} else {
-			appendFileSync(this.sessionFile, `${JSON.stringify(entry)}\n`);
+			const separator = this.separateNextAppend ? "\n" : "";
+			appendFileSync(this.sessionFile, `${separator}${JSON.stringify(entry)}\n`);
+			this.separateNextAppend = false;
 		}
 	}
 
@@ -1227,6 +1230,8 @@ export class SessionManager {
 		try {
 			this._persist(entry);
 		} catch (error) {
+			// A partial line must not swallow the next entry if the caller recovers and continues.
+			this.separateNextAppend = this.flushed;
 			// Keep memory in line with the file: an entry that was not written must not become the
 			// parent of later entries, or the file would hold entries pointing to a missing parent.
 			this.fileEntries.pop();
