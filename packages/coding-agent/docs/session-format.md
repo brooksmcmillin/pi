@@ -173,6 +173,8 @@ Use `customType` to identify your extension's entries on reload. Interactive mod
 
 Pi stores [virtual model](virtual-models.md) router state as custom entries with `customType` `pi.virtual-model-state` and `data` `{ provider, modelId, state }`.
 
+Pi records substantial [prompt-cache misses](cache-comparison.md) as custom entries with `customType` `pi.cache-miss`.
+
 ### CustomMessageEntry
 
 Extension-injected messages that DO participate in LLM context.
