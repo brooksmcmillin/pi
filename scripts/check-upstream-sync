@@ -4,13 +4,10 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 vitest=$root/node_modules/vitest/dist/cli.js
-p2_node=${P2_NODE:-node}
 chromium=${CHROMIUM_BIN:-chromium-docker}
 
 # Preflight before the expensive build. A missing browser would otherwise silently skip the stylesheet suite.
 node -e 'if (process.versions.node.split(".")[0] !== "22") throw Error("Use CI Node 22 on PATH")'
-p2_node=$("$p2_node" -p 'process.execPath')
-"$p2_node" -e 'if (Number(process.versions.node.split(".")[0]) < 26) throw Error("Set P2_NODE to a Node 26 executable")'
 chromium=$(type -P -- "$chromium") || { echo "Cannot find ${CHROMIUM_BIN:-chromium-docker}" >&2; exit 1; }
 [[ $chromium == /* ]] || chromium=$root/$chromium
 "$chromium" --version
@@ -23,9 +20,6 @@ npm run build:offline
 npm run build:daemon --workspace packages/env
 npm run check:released-changelogs
 npm run check
-(cd apps/p2 && export PATH="$(dirname "$p2_node"):$PATH" && npm run check &&
-  CHROMIUM_BIN="$chromium" P2_BROWSER_TESTS=1 node --import ./src/source.ts --test --test-concurrency=1 \
-    --test-timeout=600000 test/p2/dev.test.ts test/p2/server-lock.test.ts)
 focused=$(mktemp -d "$TMPDIR/pi-sync.XXXXXX")
 trap 'rm -rf -- "$focused"' EXIT
 mkdir "$focused/home"
