@@ -31,13 +31,13 @@ Keep fork notes in [FORK_CHANGELOG.md](../FORK_CHANGELOG.md), not package change
 
 Review and stage the helper's unstaged `nix/release-model-data.json` update. If the pin or manifest needs manual resolution, use the imported `packages/ai/package.json` version and its published `dist.integrity` (`npm view --registry=https://registry.npmjs.org @earendil-works/pi-ai@<exact-version> dist.integrity`). CI, local sync validation and Nix verify that tarball and its provider-data manifest. Do not substitute a pi.dev revision or commit generated data.
 
-From the integration root, install the locked workspace dependencies with `npm ci --include-workspace-root --ignore-scripts`. Use Node 22 on `PATH` for the package suite, a Node 26 executable for p2, a working Rust toolchain and a local Chromium executable (or `chromium-docker` on `PATH`). Then run:
+From the integration root, install the locked workspace dependencies with `npm ci --include-workspace-root --ignore-scripts`. Use Node 22 on `PATH`, a working Rust toolchain and a local Chromium executable (or `chromium-docker` on `PATH`). Then run:
 
 ```sh
-P2_NODE=/path/to/node26/bin/node CHROMIUM_BIN=/path/to/chrome scripts/check-upstream-sync
+CHROMIUM_BIN=/path/to/chrome scripts/check-upstream-sync
 ```
 
-The command hydrates the pinned catalog, builds offline and builds the daemon, checks changelogs and both workspaces, then exercises p2 restart/locking, agent ownership, Git package selection and Chord stylesheets before running `./test.sh`. The browser must actually be available. Pin hydration can need network; root `npm run check` may format files, so review the diff afterward. The Git package suite also checks selected resources under a symlinked storage directory, independent of the host’s `TMPDIR` spelling. The full isolated suite covers packages, not all p2 features or other platforms.
+The command hydrates the pinned catalog, builds offline and builds the daemon, runs the root check (packages and Pi Roam) and the changelog check, then exercises agent ownership, Git package selection and Chord stylesheets before running `./test.sh`. The browser must actually be available. Pin hydration can need network; root `npm run check` may format files, so review the diff afterward. The Git package suite also checks selected resources under a symlinked storage directory, independent of the host’s `TMPDIR` spelling. The full isolated suite covers packages, not Pi Roam's own suite (CI runs it on Node 26) or other platforms.
 
 Commit the integration preserving the tag as a parent. Open the PR against **fork** `main` and use a merge commit, not a squash. Check `git merge-base --is-ancestor "$tag" HEAD` after delivery.
 
@@ -56,8 +56,6 @@ git diff --no-renames --name-status "$tag" HEAD
 | Human input, pending searches and background work retain the correct session owner and status. | `packages/coding-agent/src/core/` and `src/modes/interactive/`, `packages/agent/` | `agent-session-owner-admission.test.ts`, `managed-search-process-live.test.ts`, `program-status-reporter.test.ts` |
 | Updating a Git package selects a prepared checkout without moving a running session; resource discovery and trust follow that selection. | `packages/coding-agent/src/core/{package-manager,resource-loader}.ts` | `git-update.test.ts`, `git-update-fork.test.ts`, `trust-manager-git.test.ts`, `project-trust-saved-decision.test.ts` |
 | Prompt documentation selection, model fixtures and pipe-drain behavior survive upstream churn. | `packages/coding-agent/`, `packages/ai/test/`, `packages/env/daemon/` | `system-prompt.test.ts`, `system-prompt-updates-fork.test.ts`, `fireworks-model-generation.test.ts`, `process.test.ts` and native daemon tests |
-| Restart waits at most 20 seconds for teardown without abandoning cleanup or starting a replacement early. Startup and reload have no such deadline. | `apps/p2/src/hosts/dev-workers.ts`, called by `apps/p2/scripts/dev.mjs` | `apps/p2/test/p2/{dev,server-lock}.test.ts` |
-| Logout revokes the right local owner; Discord, terminal and upload cleanup and voice activation preserve session boundaries. | `apps/p2/src/runtime/`, `apps/p2/plugins/` | p2 `devices`, `discord-confinement`, `terminal-service`, `session-files` and `voice-ui` tests; run affected files beyond the sync command. |
 | Chord watcher marks and stylesheet swaps are tested independently of stray events and unrelated links. | `packages/chord/test/node/{plugins,web}/` | `watcher.test.ts`, `styles.test.ts` with Chromium. Prefer upstreaming these portable fixture fixes over carrying them indefinitely. |
 
 The [v1.8.0 maintenance map and historical validation limits](https://github.com/brooksmcmillin/pi/blob/15970671c6355b73ebbd3b6badcea59c7cfe9151/docs/fork-maintenance.md) remain available in history. Neither that snapshot nor this map certifies a later sync or expands support for imported applications.

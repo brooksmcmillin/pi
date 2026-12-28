@@ -21,3 +21,7 @@
 - **env:** Preserve all `process` output when pipe-reader delivery is delayed after the child exits; readers now drain buffered bytes before applying the idle-pipe cutoff.
 - **coding-agent:** Interrupt runaway repeated tool arguments before execution and retry the response once when session retries are enabled.
 - **coding-agent:** Listeners can cancel every automatic retry, including rate-limit and network retries, from `auto_retry_start` onward; disposing a session during a retry no longer lets the run continue.
+
+### Removed
+
+- **p2:** Removed `apps/p2`, its Mac app and the fork's p2 patches with upstream v1.12.0, along with Chord's app kit and `createWorkers` (including the fork's `WorkerFork` launcher option). Pi Roam replaces p2; there is no data migration.
